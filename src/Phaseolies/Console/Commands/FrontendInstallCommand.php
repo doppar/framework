@@ -2,9 +2,12 @@
 
 namespace Phaseolies\Console\Commands;
 
+use Closure;
 use Phaseolies\Console\Schedule\Command;
 use Phaseolies\Console\Support\InteractsWithFrontendScaffoldState;
 use RuntimeException;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\NullOutput;
 use Symfony\Component\Process\Process;
 
 class FrontendInstallCommand extends Command
@@ -50,6 +53,23 @@ class FrontendInstallCommand extends Command
                 0
             ));
 
+            $inertia = $this->usesClientFramework($framework) && $this->confirm(
+                'Do you want to use Inertia?',
+                false
+            );
+
+            if ($inertia && !$this->getApplication()?->has('inertia:middleware')) {
+                $this->displayError('Inertia requires the doppar/inertia-bridge package.');
+                $this->line('<fg=yellow>Install it with</> <fg=white>composer require doppar/inertia-bridge</> <fg=yellow>and register</> <fg=white>\\Doppar\\InertiaBridge\\InertiaLauncher::class</> <fg=yellow>in runtime/config/app.php.</>');
+
+                return Command::FAILURE;
+            }
+
+            $ssr = $inertia && $this->confirm(
+                'Do you want server-side rendering (SSR)?',
+                false
+            );
+
             $typescript = $this->confirm(
                 'Do you want TypeScript support?',
                 in_array($framework, ['react', 'vue', 'svelte'], true)
@@ -72,6 +92,8 @@ class FrontendInstallCommand extends Command
             $options = [
                 'cssStack' => $cssStack,
                 'framework' => $framework,
+                'inertia' => $inertia,
+                'ssr' => $ssr,
                 'typescript' => $typescript,
                 'htmx' => $htmx,
                 'installDependencies' => $installDependencies,
@@ -80,10 +102,11 @@ class FrontendInstallCommand extends Command
             ];
 
             $state = $this->newFrontendScaffoldState($options);
-            $this->trackFrontendDirectories($state);
+            $this->trackFrontendDirectories($state, $inertia);
             $this->ensureClientDirectories();
             $this->prepareDependencyArtifacts($state, $packageManager, $installDependencies);
             $this->writeFrontendFiles($options, $state);
+            $manualSteps = $inertia ? $this->installInertiaServerSide($state) : [];
 
             if ($installDependencies) {
                 $this->rememberFrontendDirectoryLifecycle($state, base_path('node_modules'));
@@ -95,7 +118,23 @@ class FrontendInstallCommand extends Command
             $this->displaySuccess('Frontend scaffolding installed successfully.');
             $this->line('<fg=cyan>Client folder</>  : <fg=white>' . client_path() . '</>');
             $this->line('<fg=cyan>Entry file</>     : <fg=white>' . $this->entryFilePath($framework, $typescript) . '</>');
-            $this->line('<fg=cyan>Usage in Odo</>  : <fg=white>#vite(\'' . $this->entryFilePath($framework, $typescript) . '\')</>');
+
+            if (!$inertia) {
+                $this->line('<fg=cyan>Usage in Odo</>  : <fg=white>#vite(\'' . $this->entryFilePath($framework, $typescript) . '\')</>');
+
+                return Command::SUCCESS;
+            }
+
+            $this->line('<fg=cyan>Pages folder</>   : <fg=white>' . client_path('js/Pages') . '</>');
+            $this->line('<fg=cyan>Root view</>      : <fg=white>templates/views/app.odo.php</>');
+
+            if ($ssr) {
+                $this->line('<fg=cyan>SSR server</>     : <fg=white>' . $packageManager . ' run build && php pool inertia:start-ssr</>');
+            }
+
+            foreach ($manualSteps as $step) {
+                $this->displayWarning($step);
+            }
 
             return Command::SUCCESS;
         });
@@ -129,7 +168,6 @@ class FrontendInstallCommand extends Command
                 client_path(),
                 client_path('css'),
                 client_path('js'),
-                template_path('views/layouts'),
                 storage_path('framework'),
             ] as $directory
         ) {
@@ -148,20 +186,28 @@ class FrontendInstallCommand extends Command
     protected function writeFrontendFiles(array $options, array &$state): void
     {
         $framework = $options['framework'];
+        $inertia = $options['inertia'];
         $typescript = $options['typescript'];
         $htmx = $options['htmx'];
         $cssStack = $options['cssStack'];
         $force = $options['force'];
 
         $files = [
-            base_path('package.json') => $this->packageJson($framework, $cssStack, $typescript, $htmx),
-            base_path('vite.config.js') => $this->viteConfig($framework, $typescript),
+            base_path('package.json') => $this->packageJson($framework, $cssStack, $typescript, $htmx, $inertia, $options['ssr']),
+            base_path('vite.config.js') => $this->viteConfig($framework, $typescript, $inertia, $options['ssr']),
             client_path('css/app.css') => $this->clientCss($cssStack),
             client_path('js/' . $this->bootstrapFilename($typescript)) => $this->bootstrapFile($cssStack, $typescript, $htmx),
-            client_path('js/' . $this->entryFilename($framework, $typescript)) => $this->entryFile($framework, $cssStack, $typescript),
-            base_path('templates/views/layouts/app.odo.php') => $this->appLayoutView($framework, $typescript),
-            base_path('templates/views/welcome.odo.php') => $this->welcomeView($framework, $typescript),
+            client_path('js/' . $this->entryFilename($framework, $typescript)) => $this->entryFile($framework, $cssStack, $typescript, $inertia),
         ];
+
+        if ($inertia) {
+            $files[base_path('templates/views/app.odo.php')] = $this->renderFrontendStub('views/inertia/app.stub', [
+                'entry' => $this->entryFilePath($framework, $typescript),
+            ]);
+        } else {
+            $files[base_path('templates/views/layouts/app.odo.php')] = $this->appLayoutView($framework, $typescript);
+            $files[base_path('templates/views/welcome.odo.php')] = $this->welcomeView($framework, $typescript);
+        }
 
         if ($cssStack === 'tailwind') {
             $files[base_path('postcss.config.js')] = $this->postcssConfig();
@@ -171,7 +217,7 @@ class FrontendInstallCommand extends Command
             $files[base_path('tsconfig.json')] = $this->tsconfig($framework);
         }
 
-        foreach ($this->frameworkComponentFiles($framework, $typescript) as $path => $contents) {
+        foreach ($this->frameworkComponentFiles($framework, $typescript, $inertia) as $path => $contents) {
             $files[$path] = $contents;
         }
 
@@ -261,11 +307,12 @@ class FrontendInstallCommand extends Command
      * Track frontend directories so uninstall can restore the project to its previous state.
      *
      * @param array<string, mixed> $state
+     * @param bool $inertia
      * @return void
      */
-    protected function trackFrontendDirectories(array &$state): void
+    protected function trackFrontendDirectories(array &$state, bool $inertia = false): void
     {
-        foreach ($this->trackedFrontendDirectories() as $directory) {
+        foreach ($this->trackedFrontendDirectories($inertia) as $directory) {
             $this->rememberFrontendDirectoryLifecycle($state, $directory);
         }
     }
@@ -273,16 +320,24 @@ class FrontendInstallCommand extends Command
     /**
      * Get the frontend directories owned by the scaffold lifecycle.
      *
+     * @param bool $inertia
      * @return array<int, string>
      */
-    protected function trackedFrontendDirectories(): array
+    protected function trackedFrontendDirectories(bool $inertia = false): array
     {
-        return [
+        $directories = [
             $this->projectPath('templates/client'),
             $this->projectPath('templates/client/css'),
             $this->projectPath('templates/client/js'),
             $this->projectPath('public/build'),
         ];
+
+        if ($inertia) {
+            $directories[] = $this->projectPath('templates/client/js/Pages');
+            $directories[] = $this->projectPath('storage/framework/ssr');
+        }
+
+        return $directories;
     }
 
     /**
@@ -340,9 +395,12 @@ class FrontendInstallCommand extends Command
      * @param string $framework
      * @param string $cssStack
      * @param bool $typescript
+     * @param bool $htmx
+     * @param bool $inertia
+     * @param bool $ssr
      * @return string
      */
-    protected function packageJson(string $framework, string $cssStack, bool $typescript, bool $htmx): string
+    protected function packageJson(string $framework, string $cssStack, bool $typescript, bool $htmx, bool $inertia = false, bool $ssr = false): string
     {
         $dependencies = [];
         $devDependencies = [
@@ -363,6 +421,11 @@ class FrontendInstallCommand extends Command
         if ($framework === 'svelte') {
             $dependencies['svelte'] = '^5.0.0';
             $devDependencies['@sveltejs/vite-plugin-svelte'] = '^6.0.0';
+        }
+
+        if ($inertia) {
+            $dependencies[$this->inertiaPackage($framework)] = '^3.0.0';
+            $devDependencies['@inertiajs/vite'] = '^3.0.0';
         }
 
         if ($cssStack === 'bootstrap') {
@@ -392,6 +455,7 @@ class FrontendInstallCommand extends Command
         ksort($devDependencies);
 
         return $this->renderFrontendStub('configs/package.stub', [
+            'buildScript' => $ssr ? 'vite build && vite build --ssr --outDir storage/framework/ssr' : 'vite build',
             'dependenciesBlock' => $this->renderPackageEntries($dependencies),
             'devDependenciesBlock' => $this->renderPackageEntries($devDependencies),
         ]);
@@ -402,30 +466,44 @@ class FrontendInstallCommand extends Command
      *
      * @param string $framework
      * @param bool $typescript
+     * @param bool $inertia
+     * @param bool $ssr
      * @return string
      */
-    protected function viteConfig(string $framework, bool $typescript): string
+    protected function viteConfig(string $framework, bool $typescript, bool $inertia = false, bool $ssr = false): string
     {
         $entry = $this->entryFilePath($framework, $typescript);
-        $pluginImport = '';
-        $pluginArray = '        dopparHotFile(),';
 
-        if ($framework === 'react') {
-            $pluginImport = "import react from '@vitejs/plugin-react';\n";
-            $pluginArray = "        react(),\n        dopparHotFile(),";
-        } elseif ($framework === 'vue') {
-            $pluginImport = "import vue from '@vitejs/plugin-vue';\n";
-            $pluginArray = "        vue(),\n        dopparHotFile(),";
-        } elseif ($framework === 'svelte') {
-            $pluginImport = "import { svelte } from '@sveltejs/vite-plugin-svelte';\n";
-            $pluginArray = "        svelte(),\n        dopparHotFile(),";
+        [$imports, $plugins] = match ($framework) {
+            'react' => [["import react from '@vitejs/plugin-react';"], ['react()']],
+            'vue' => [["import vue from '@vitejs/plugin-vue';"], ['vue()']],
+            'svelte' => [["import { svelte } from '@sveltejs/vite-plugin-svelte';"], ['svelte()']],
+            default => [[], []],
+        };
+
+        if ($inertia) {
+            $imports[] = "import inertia from '@inertiajs/vite';";
+            $plugins[] = 'inertia({ ssr: ' . ($ssr ? "'{$entry}'" : 'false') . ' })';
         }
 
+        $plugins[] = 'dopparHotFile()';
+
         return $this->renderFrontendStub('configs/vite.stub', [
-            'pluginImport' => rtrim($pluginImport),
-            'pluginArray' => $pluginArray,
+            'pluginImport' => implode("\n", $imports),
+            'pluginArray' => implode("\n", array_map(fn(string $plugin) => "        {$plugin},", $plugins)),
             'entry' => $entry,
         ]);
+    }
+
+    /**
+     * Get the Inertia client adapter package for the framework.
+     *
+     * @param string $framework
+     * @return string
+     */
+    protected function inertiaPackage(string $framework): string
+    {
+        return $framework === 'vue' ? '@inertiajs/vue3' : '@inertiajs/' . $framework;
     }
 
     /**
@@ -445,10 +523,18 @@ class FrontendInstallCommand extends Command
      * @param string $framework
      * @param string $cssStack
      * @param bool $typescript
+     * @param bool $inertia
      * @return string
      */
-    protected function entryFile(string $framework, string $cssStack, bool $typescript): string
+    protected function entryFile(string $framework, string $cssStack, bool $typescript, bool $inertia = false): string
     {
+        if ($inertia) {
+            return $this->renderFrontendStub('entries/inertia.stub', [
+                'inertiaPackage' => $this->inertiaPackage($framework),
+                'appOptions' => $framework === 'react' ? "\n    strictMode: true," : '',
+            ]);
+        }
+
         $bootstrapImport = "import './bootstrap';\n";
 
         return $this->renderFrontendStub(
@@ -460,25 +546,174 @@ class FrontendInstallCommand extends Command
     /**
      * Generate framework component files.
      *
+     * The welcome component reads its runtime details from the window when mounted
+     * on its own, and from the page props when it is an Inertia page.
+     *
      * @param string $framework
      * @param bool $typescript
+     * @param bool $inertia
      * @return array<string, string>
      */
-    protected function frameworkComponentFiles(string $framework, bool $typescript): array
+    protected function frameworkComponentFiles(string $framework, bool $typescript, bool $inertia = false): array
     {
-        return match ($framework) {
+        $windowRuntime = 'const runtime = window.__DOPPAR_FRONTEND__ ?? {};';
+
+        [$file, $stub, $replacements] = match ($framework) {
             'react' => [
-                client_path('js/' . ($typescript ? 'App.tsx' : 'App.jsx')) =>
-                $this->getFrontendStubContent('components/' . ($typescript ? 'react.tsx.stub' : 'react.jsx.stub')),
+                $typescript ? '.tsx' : '.jsx',
+                $typescript ? 'react.tsx.stub' : 'react.jsx.stub',
+                $inertia
+                    ? ['runtimeSetup' => '', 'componentName' => 'Welcome', 'componentProps' => $typescript ? 'runtime: DopparRuntime' : 'runtime']
+                    : [
+                        'runtimeSetup' => ($typescript
+                            ? 'const runtime = (window as Window & { __DOPPAR_FRONTEND__?: DopparRuntime }).__DOPPAR_FRONTEND__ ?? {};'
+                            : $windowRuntime) . "\n\n",
+                        'componentName' => 'App',
+                        'componentProps' => '',
+                    ],
             ],
             'vue' => [
-                client_path('js/App.vue') => $this->getFrontendStubContent('components/vue.stub'),
+                '.vue',
+                'vue.stub',
+                ['runtimeSetup' => $inertia
+                    ? "const runtime = defineProps(['version', 'phpVersion', 'logoUrl']);\ndefineOptions({ inheritAttrs: false });"
+                    : $windowRuntime],
             ],
             'svelte' => [
-                client_path('js/App.svelte') => $this->getFrontendStubContent('components/svelte.stub'),
+                '.svelte',
+                'svelte.stub',
+                ['runtimeSetup' => $inertia ? 'const runtime = $props();' : $windowRuntime],
             ],
-            default => [],
+            default => [null, null, []],
         };
+
+        if ($file === null) {
+            return [];
+        }
+
+        return [
+            client_path('js/' . ($inertia ? 'Pages/Welcome' : 'App') . $file) => $this->renderFrontendStub('components/' . $stub, $replacements),
+        ];
+    }
+
+    /**
+     * Wire the Inertia middleware and welcome page into the application.
+     *
+     * @param array<string, mixed> $state
+     * @return array<int, string>
+     */
+    protected function installInertiaServerSide(array &$state): array
+    {
+        $steps = [];
+        $middleware = base_path('src/Http/Middleware/HandleInertiaRequests.php');
+
+        if (!is_file($middleware)) {
+            $this->rememberFrontendFileMutation($state, $middleware);
+
+            if ($this->getApplication()->find('inertia:middleware')->run(new ArrayInput([]), new NullOutput()) === Command::SUCCESS) {
+                $this->line("  <fg=green>Wrote</> <fg=white>{$middleware}</>");
+            } else {
+                $steps[] = 'Create the Inertia middleware with `php pool inertia:middleware`.';
+            }
+        }
+
+        if (!$this->patchFrontendFile($state, base_path('src/Http/Gateway.php'), fn(string $contents) => $this->registerInertiaMiddleware($contents))) {
+            $steps[] = 'Add \App\Http\Middleware\HandleInertiaRequests::class to the "web" middleware group in src/Http/Gateway.php.';
+        }
+
+        if (!$this->patchFrontendFile($state, base_path('src/Http/Controllers/WelcomeController.php'), fn(string $contents) => $this->renderWelcomeWithInertia($contents))) {
+            $steps[] = "Render the welcome page with inertia('Welcome') from your home route.";
+        }
+
+        return $steps;
+    }
+
+    /**
+     * Apply a patch to an existing application file, keeping a backup for uninstall.
+     *
+     * @param array<string, mixed> $state
+     * @param string $path
+     * @param Closure(string): ?string $patch
+     * @return bool
+     */
+    protected function patchFrontendFile(array &$state, string $path, Closure $patch): bool
+    {
+        if (!is_file($path)) {
+            return false;
+        }
+
+        $contents = (string) file_get_contents($path);
+        $patched = $patch($contents);
+
+        if ($patched === null) {
+            return false;
+        }
+
+        if ($patched !== $contents) {
+            $this->rememberFrontendFileMutation($state, $path);
+            file_put_contents($path, $patched);
+            $this->line("  <fg=green>Updated</> <fg=white>{$path}</>");
+        }
+
+        return true;
+    }
+
+    /**
+     * Append the Inertia middleware to the "web" middleware group.
+     *
+     * @param string $contents
+     * @return string|null
+     */
+    protected function registerInertiaMiddleware(string $contents): ?string
+    {
+        if (str_contains($contents, 'HandleInertiaRequests::class')) {
+            return $contents;
+        }
+
+        $patched = preg_replace_callback(
+            '/(\$middlewareGroups\s*=\s*\[\s*([\'"])web\2\s*=>\s*\[)([^\]]*?)(\R([ \t]*))\]/',
+            function (array $match) {
+                $entries = rtrim($match[3]);
+
+                if ($entries !== '' && !str_ends_with($entries, ',')) {
+                    $entries .= ',';
+                }
+
+                return $match[1] . $entries . "\n" . $match[5] . '    \App\Http\Middleware\HandleInertiaRequests::class,' . $match[4] . ']';
+            },
+            $contents,
+            1,
+            $count
+        );
+
+        return $count === 1 ? $patched : null;
+    }
+
+    /**
+     * Render the default welcome page through Inertia.
+     *
+     * @param string $contents
+     * @return string|null
+     */
+    protected function renderWelcomeWithInertia(string $contents): ?string
+    {
+        if (str_contains($contents, "inertia('Welcome'")) {
+            return $contents;
+        }
+
+        $patched = preg_replace_callback(
+            "/^([ \t]*)return view\('welcome'\);/m",
+            fn(array $match) => $match[1] . "return inertia('Welcome', [\n"
+                . $match[1] . "    'version' => 'v' . \\Phaseolies\\Application::VERSION,\n"
+                . $match[1] . "    'phpVersion' => 'PHP ' . PHP_VERSION,\n"
+                . $match[1] . "    'logoUrl' => enqueue('logo.png'),\n"
+                . $match[1] . ']);',
+            $contents,
+            -1,
+            $count
+        );
+
+        return $count === 1 ? $patched : null;
     }
 
     /**

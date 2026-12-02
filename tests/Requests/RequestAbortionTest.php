@@ -145,8 +145,7 @@ PHP);
         $this->expectException(HttpResponseException::class);
 
         $mockRequest = Mockery::mock(Request::class);
-        $mockRequest->shouldReceive('isAjax')->andReturn(true);
-        $mockRequest->shouldReceive('isApiRequest')->andReturn(false);
+        $mockRequest->shouldReceive('prefersJsonResponse')->andReturn(true);
         $this->container->instance('request', $mockRequest);
 
         try {
@@ -188,8 +187,7 @@ PHP);
     public function testAbortThrowsHttpExceptionWithHeaders()
     {
         $mockRequest = Mockery::mock(Request::class);
-        $mockRequest->shouldReceive('isAjax')->andReturn(true);
-        $mockRequest->shouldReceive('isApiRequest')->andReturn(false);
+        $mockRequest->shouldReceive('prefersJsonResponse')->andReturn(true);
         $this->container->instance('request', $mockRequest);
 
         try {
@@ -214,8 +212,7 @@ PHP);
         $this->expectException(HttpResponseException::class);
 
         $mockRequest = Mockery::mock(Request::class);
-        $mockRequest->shouldReceive('isAjax')->andReturn(true);
-        $mockRequest->shouldReceive('isApiRequest')->andReturn(false);
+        $mockRequest->shouldReceive('prefersJsonResponse')->andReturn(true);
         $this->container->instance('request', $mockRequest);
 
         try {
@@ -232,8 +229,7 @@ PHP);
         $this->expectException(HttpResponseException::class);
 
         $mockRequest = Mockery::mock(Request::class);
-        $mockRequest->shouldReceive('isAjax')->andReturn(true);
-        $mockRequest->shouldReceive('isApiRequest')->andReturn(false);
+        $mockRequest->shouldReceive('prefersJsonResponse')->andReturn(true);
         $this->container->instance('request', $mockRequest);
 
         try {
@@ -257,8 +253,7 @@ PHP);
     public function testAbortIfThrowsForTruthyNonBoolConditions()
     {
         $mockRequest = Mockery::mock(Request::class);
-        $mockRequest->shouldReceive('isAjax')->andReturn(true);
-        $mockRequest->shouldReceive('isApiRequest')->andReturn(false);
+        $mockRequest->shouldReceive('prefersJsonResponse')->andReturn(true);
         $this->container->instance('request', $mockRequest);
 
         foreach ([new \stdClass(), [1], 'yes', 1] as $condition) {
@@ -284,8 +279,7 @@ PHP);
         $this->expectException(HttpResponseException::class);
 
         $mockRequest = Mockery::mock(Request::class);
-        $mockRequest->shouldReceive('isAjax')->andReturn(true);
-        $mockRequest->shouldReceive('isApiRequest')->andReturn(false);
+        $mockRequest->shouldReceive('prefersJsonResponse')->andReturn(true);
         $this->container->instance('request', $mockRequest);
 
         try {
@@ -302,8 +296,7 @@ PHP);
         $this->expectException(HttpResponseException::class);
 
         $mockRequest = Mockery::mock(Request::class);
-        $mockRequest->shouldReceive('isAjax')->andReturn(true);
-        $mockRequest->shouldReceive('isApiRequest')->andReturn(false);
+        $mockRequest->shouldReceive('prefersJsonResponse')->andReturn(true);
         $this->container->instance('request', $mockRequest);
 
         try {

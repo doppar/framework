@@ -81,4 +81,28 @@ class CsrfCookieTest extends TestCase
 
         $this->assertFalse($this->decide($request, always: true));
     }
+
+    public function test_the_token_is_read_from_the_xsrf_header(): void
+    {
+        $request = $this->request($this->session());
+        $request->headers->set('X-XSRF-TOKEN', 'cookie-token');
+
+        $this->assertSame('cookie-token', $this->tokenFrom($request));
+    }
+
+    public function test_the_csrf_header_takes_precedence_over_the_xsrf_header(): void
+    {
+        $request = $this->request($this->session());
+        $request->headers->set('X-CSRF-TOKEN', 'meta-token');
+        $request->headers->set('X-XSRF-TOKEN', 'cookie-token');
+
+        $this->assertSame('meta-token', $this->tokenFrom($request));
+    }
+
+    private function tokenFrom(Request $request): mixed
+    {
+        $method = new \ReflectionMethod(CsrfTokenMiddleware::class, 'getTokenFromRequest');
+
+        return $method->invoke(new CsrfTokenMiddleware(), $request);
+    }
 }

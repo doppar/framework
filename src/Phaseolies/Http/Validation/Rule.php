@@ -20,7 +20,7 @@ trait Rule
      */
     protected function failValidation(array $errors): never
     {
-        if (request()->isAjax() || request()->isApiRequest()) {
+        if (request()->prefersJsonResponse()) {
             $exception = new HttpResponseException(
                 $errors,
                 Response::HTTP_UNPROCESSABLE_ENTITY

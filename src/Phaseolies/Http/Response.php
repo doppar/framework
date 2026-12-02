@@ -632,7 +632,7 @@ class Response implements HttpStatus
         $message = $exception->getMessage() ?: 'An error occurred.';
         $request = static::currentRequest();
 
-        if ($request !== null && ($request->isAjax() || $request->isApiRequest())) {
+        if ($request !== null && $request->prefersJsonResponse()) {
             (new JsonErrorRenderer())
                 ->render($exception, $statusCode, $message)
                 ->withHeaders($exception->getHeaders())

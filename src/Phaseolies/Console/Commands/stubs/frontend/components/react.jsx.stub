@@ -1,6 +1,4 @@
-const runtime = window.__DOPPAR_FRONTEND__ ?? {};
-
-export default function App() {
+{{ runtimeSetup }}export default function {{ componentName }}({{ componentProps }}) {
     return (
         <div className="doppar-welcome">
             <div className="doppar-card">

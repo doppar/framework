@@ -226,6 +226,16 @@ trait RequestParser
     }
 
     /**
+     * Determine if the request is an Inertia visit.
+     *
+     * @return bool
+     */
+    public function isInertia(): bool
+    {
+        return $this->headers->get('X-Inertia') === 'true';
+    }
+
+    /**
      * Retrieves the request content type.
      *
      * @return string|null
@@ -266,6 +276,16 @@ trait RequestParser
     public function isApiRequest(): bool
     {
         return $this->is('/api/*');
+    }
+
+    /**
+     * Determine if errors and validation failures should be answered with JSON.
+     *
+     * @return bool
+     */
+    public function prefersJsonResponse(): bool
+    {
+        return ($this->isAjax() && !$this->isInertia()) || $this->isApiRequest();
     }
 
     /**

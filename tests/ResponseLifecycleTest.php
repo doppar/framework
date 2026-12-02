@@ -214,8 +214,7 @@ PHP);
     public function testAbortJsonBranchReturnsPreparedJsonResponse(): void
     {
         $request = Mockery::mock(Request::class);
-        $request->shouldReceive('isAjax')->andReturn(true);
-        $request->shouldReceive('isApiRequest')->andReturn(false);
+        $request->shouldReceive('prefersJsonResponse')->andReturn(true);
         $this->container->instance('request', $request);
 
         $abortion = new RequestAbortion();

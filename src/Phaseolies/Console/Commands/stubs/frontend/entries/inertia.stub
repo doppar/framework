@@ -1,0 +1,10 @@
+import '../css/app.css';
+import { createInertiaApp } from '{{ inertiaPackage }}';
+
+if (typeof window !== 'undefined') {
+    import('./bootstrap');
+}
+
+createInertiaApp({
+    pages: './Pages',{{ appOptions }}
+});

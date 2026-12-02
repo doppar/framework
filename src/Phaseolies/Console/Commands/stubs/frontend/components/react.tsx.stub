@@ -4,9 +4,7 @@ type DopparRuntime = {
     logoUrl?: string;
 };
 
-const runtime = (window as Window & { __DOPPAR_FRONTEND__?: DopparRuntime }).__DOPPAR_FRONTEND__ ?? {};
-
-export default function App() {
+{{ runtimeSetup }}export default function {{ componentName }}({{ componentProps }}) {
     return (
         <div className="doppar-welcome">
             <div className="doppar-card">

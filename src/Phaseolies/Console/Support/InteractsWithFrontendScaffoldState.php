@@ -199,7 +199,7 @@ trait InteractsWithFrontendScaffoldState
     }
 
     /**
-     * Remove empty client/build directories left after uninstall.
+     * Remove empty client, build and layout directories left after uninstall.
      *
      * @return void
      */
@@ -213,6 +213,7 @@ trait InteractsWithFrontendScaffoldState
             base_path('client/css'),
             base_path('client'),
             public_path('build'),
+            template_path('views/layouts'),
         ] as $directory) {
             if (is_dir($directory) && $this->isDirectoryEmpty($directory)) {
                 rmdir($directory);

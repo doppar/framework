@@ -92,6 +92,68 @@ class FrontendInstallCommandTest extends TestCase
         $this->assertStringContainsString("import App from './App';", $entryFile);
     }
 
+    public function testViteConfigServesBuiltChunksFromBuildDirectory(): void
+    {
+        $command = new FrontendInstallCommand();
+        $method = new \ReflectionMethod($command, 'viteConfig');
+
+        $config = $method->invoke($command, 'react', false);
+
+        $this->assertStringContainsString("base: command === 'build' ? '/build/' : '/',", $config);
+        $this->assertStringNotContainsString('@inertiajs/vite', $config);
+    }
+
+    public function testInertiaViteConfigRegistersInertiaPluginWithSsrEntry(): void
+    {
+        $command = new FrontendInstallCommand();
+        $method = new \ReflectionMethod($command, 'viteConfig');
+
+        $ssr = $method->invoke($command, 'vue', true, true, true);
+        $client = $method->invoke($command, 'svelte', false, true, false);
+
+        $this->assertStringContainsString("import inertia from '@inertiajs/vite';", $ssr);
+        $this->assertStringContainsString("inertia({ ssr: 'templates/client/js/main.ts' }),", $ssr);
+        $this->assertStringContainsString('inertia({ ssr: false }),', $client);
+    }
+
+    public function testInertiaPackageJsonAddsAdapterAndSsrBuild(): void
+    {
+        $command = new FrontendInstallCommand();
+        $method = new \ReflectionMethod($command, 'packageJson');
+
+        $ssr = $method->invoke($command, 'react', 'none', true, false, true, true);
+        $client = $method->invoke($command, 'vue', 'none', false, false, true, false);
+
+        $this->assertStringContainsString('"@inertiajs/react": "^3.0.0"', $ssr);
+        $this->assertStringContainsString('"@inertiajs/vite": "^3.0.0"', $ssr);
+        $this->assertStringContainsString('"build": "vite build && vite build --ssr --outDir storage/framework/ssr"', $ssr);
+        $this->assertStringContainsString('"@inertiajs/vue3": "^3.0.0"', $client);
+        $this->assertStringContainsString('"build": "vite build"', $client);
+    }
+
+    public function testInertiaEntryFileCreatesInertiaApp(): void
+    {
+        $command = new FrontendInstallCommand();
+        $method = new \ReflectionMethod($command, 'entryFile');
+
+        $entry = $method->invoke($command, 'svelte', 'none', true, true);
+
+        $this->assertStringContainsString("import { createInertiaApp } from '@inertiajs/svelte';", $entry);
+        $this->assertStringContainsString("pages: './Pages',", $entry);
+        $this->assertStringContainsString("if (typeof window !== 'undefined') {", $entry);
+    }
+
+    public function testInertiaInstallTracksPagesAndSsrDirectories(): void
+    {
+        $command = new FrontendInstallCommand();
+        $method = new \ReflectionMethod($command, 'trackedFrontendDirectories');
+
+        $directories = array_map($this->normalizePath(...), $method->invoke($command, true));
+
+        $this->assertContains($this->normalizePath(getcwd() . '/templates/client/js/Pages'), $directories);
+        $this->assertContains($this->normalizePath(getcwd() . '/storage/framework/ssr'), $directories);
+    }
+
     public function testClientBootstrapExposesCsrfHeaderFromMetaToken(): void
     {
         $command = new FrontendInstallCommand();
