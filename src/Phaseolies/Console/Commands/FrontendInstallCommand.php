@@ -6,8 +6,6 @@ use Closure;
 use Phaseolies\Console\Schedule\Command;
 use Phaseolies\Console\Support\InteractsWithFrontendScaffoldState;
 use RuntimeException;
-use Symfony\Component\Console\Input\ArrayInput;
-use Symfony\Component\Console\Output\NullOutput;
 use Symfony\Component\Process\Process;
 
 class FrontendInstallCommand extends Command
@@ -23,6 +21,11 @@ class FrontendInstallCommand extends Command
      * @var string
      */
     protected $description = 'Install a Vite-powered client frontend stack for Doppar';
+
+    /**
+     * The launcher registered by the Inertia bridge package.
+     */
+    protected const INERTIA_LAUNCHER = 'Doppar\\InertiaBridge\\InertiaLauncher';
 
     /**
      * Execute the console command.
@@ -58,13 +61,6 @@ class FrontendInstallCommand extends Command
                 false
             );
 
-            if ($inertia && !$this->getApplication()?->has('inertia:middleware')) {
-                $this->displayError('Inertia requires the doppar/inertia-bridge package.');
-                $this->line('<fg=yellow>Install it with</> <fg=white>composer require doppar/inertia-bridge</> <fg=yellow>and register</> <fg=white>\\Doppar\\InertiaBridge\\InertiaLauncher::class</> <fg=yellow>in runtime/config/app.php.</>');
-
-                return Command::FAILURE;
-            }
-
             $ssr = $inertia && $this->confirm(
                 'Do you want server-side rendering (SSR)?',
                 false
@@ -73,11 +69,6 @@ class FrontendInstallCommand extends Command
             $typescript = $this->confirm(
                 'Do you want TypeScript support?',
                 in_array($framework, ['react', 'vue', 'svelte'], true)
-            );
-
-            $htmx = $this->confirm(
-                'Do you want HTMX support?',
-                false
             );
 
             $installDependencies = (bool) ($this->option('install') ?: $this->confirm(
@@ -95,13 +86,23 @@ class FrontendInstallCommand extends Command
                 'inertia' => $inertia,
                 'ssr' => $ssr,
                 'typescript' => $typescript,
-                'htmx' => $htmx,
                 'installDependencies' => $installDependencies,
                 'packageManager' => $packageManager,
                 'force' => (bool) $this->option('force'),
             ];
 
+            $requiresBridge = $inertia && !class_exists(self::INERTIA_LAUNCHER);
+
+            if ($requiresBridge && !$this->requireInertiaBridge()) {
+                return Command::FAILURE;
+            }
+
             $state = $this->newFrontendScaffoldState($options);
+
+            if ($requiresBridge) {
+                $state['composer'] = ['doppar/inertia-bridge'];
+            }
+
             $this->trackFrontendDirectories($state, $inertia);
             $this->ensureClientDirectories();
             $this->prepareDependencyArtifacts($state, $packageManager, $installDependencies);
@@ -188,15 +189,14 @@ class FrontendInstallCommand extends Command
         $framework = $options['framework'];
         $inertia = $options['inertia'];
         $typescript = $options['typescript'];
-        $htmx = $options['htmx'];
         $cssStack = $options['cssStack'];
         $force = $options['force'];
 
         $files = [
-            base_path('package.json') => $this->packageJson($framework, $cssStack, $typescript, $htmx, $inertia, $options['ssr']),
+            base_path('package.json') => $this->packageJson($framework, $cssStack, $typescript, $inertia, $options['ssr']),
             base_path('vite.config.js') => $this->viteConfig($framework, $typescript, $inertia, $options['ssr']),
             client_path('css/app.css') => $this->clientCss($cssStack),
-            client_path('js/' . $this->bootstrapFilename($typescript)) => $this->bootstrapFile($cssStack, $typescript, $htmx),
+            client_path('js/' . $this->bootstrapFilename($typescript)) => $this->bootstrapFile($cssStack, $typescript),
             client_path('js/' . $this->entryFilename($framework, $typescript)) => $this->entryFile($framework, $cssStack, $typescript, $inertia),
         ];
 
@@ -395,12 +395,11 @@ class FrontendInstallCommand extends Command
      * @param string $framework
      * @param string $cssStack
      * @param bool $typescript
-     * @param bool $htmx
      * @param bool $inertia
      * @param bool $ssr
      * @return string
      */
-    protected function packageJson(string $framework, string $cssStack, bool $typescript, bool $htmx, bool $inertia = false, bool $ssr = false): string
+    protected function packageJson(string $framework, string $cssStack, bool $typescript, bool $inertia = false, bool $ssr = false): string
     {
         $dependencies = [];
         $devDependencies = [
@@ -430,10 +429,6 @@ class FrontendInstallCommand extends Command
 
         if ($cssStack === 'bootstrap') {
             $dependencies['bootstrap'] = '^5.3.3';
-        }
-
-        if ($htmx) {
-            $dependencies['htmx.org'] = '^2.0.9';
         }
 
         if ($cssStack === 'tailwind') {
@@ -604,21 +599,37 @@ class FrontendInstallCommand extends Command
      */
     protected function installInertiaServerSide(array &$state): array
     {
-        $steps = [];
+        if (!$this->patchFrontendFile($state, base_path('runtime/config/app.php'), fn(string $contents) => $this->registerInertiaLauncher($contents))) {
+            return [
+                'Register \\' . self::INERTIA_LAUNCHER . '::class in the "launchers" array of runtime/config/app.php.',
+                'Create the Inertia middleware with `php pool inertia:middleware`.',
+                'Add \\App\\Http\\Middleware\\HandleInertiaRequests::class to the "web" middleware group in src/Http/Gateway.php.',
+                "Render the welcome page with inertia('Welcome') from your home route.",
+            ];
+        }
+
         $middleware = base_path('src/Http/Middleware/HandleInertiaRequests.php');
 
         if (!is_file($middleware)) {
             $this->rememberFrontendFileMutation($state, $middleware);
 
-            if ($this->getApplication()->find('inertia:middleware')->run(new ArrayInput([]), new NullOutput()) === Command::SUCCESS) {
-                $this->line("  <fg=green>Wrote</> <fg=white>{$middleware}</>");
-            } else {
-                $steps[] = 'Create the Inertia middleware with `php pool inertia:middleware`.';
+            $process = new Process([PHP_BINARY, base_path('pool'), 'inertia:middleware'], base_path());
+
+            if ($process->run() !== 0 || !is_file($middleware)) {
+                return [
+                    'Create the Inertia middleware with `php pool inertia:middleware`.',
+                    'Add \\App\\Http\\Middleware\\HandleInertiaRequests::class to the "web" middleware group in src/Http/Gateway.php.',
+                    "Render the welcome page with inertia('Welcome') from your home route.",
+                ];
             }
+
+            $this->line("  <fg=green>Wrote</> <fg=white>{$middleware}</>");
         }
 
+        $steps = [];
+
         if (!$this->patchFrontendFile($state, base_path('src/Http/Gateway.php'), fn(string $contents) => $this->registerInertiaMiddleware($contents))) {
-            $steps[] = 'Add \App\Http\Middleware\HandleInertiaRequests::class to the "web" middleware group in src/Http/Gateway.php.';
+            $steps[] = 'Add \\App\\Http\\Middleware\\HandleInertiaRequests::class to the "web" middleware group in src/Http/Gateway.php.';
         }
 
         if (!$this->patchFrontendFile($state, base_path('src/Http/Controllers/WelcomeController.php'), fn(string $contents) => $this->renderWelcomeWithInertia($contents))) {
@@ -626,6 +637,40 @@ class FrontendInstallCommand extends Command
         }
 
         return $steps;
+    }
+
+    /**
+     * Install the Inertia bridge package with Composer.
+     *
+     * @return bool
+     */
+    protected function requireInertiaBridge(): bool
+    {
+        $this->line('<fg=yellow>Installing doppar/inertia-bridge...</>');
+
+        if ($this->runComposer(['require', 'doppar/inertia-bridge'])) {
+            return true;
+        }
+
+        $this->displayError('Inertia requires the doppar/inertia-bridge package, which could not be installed.');
+        $this->line('<fg=yellow>Install it with</> <fg=white>composer require doppar/inertia-bridge</> <fg=yellow>and run</> <fg=white>php pool frontend:install</> <fg=yellow>again.</>');
+
+        return false;
+    }
+
+    /**
+     * Append the Inertia launcher to the application launchers.
+     *
+     * @param string $contents
+     * @return string|null
+     */
+    protected function registerInertiaLauncher(string $contents): ?string
+    {
+        if (str_contains($contents, 'InertiaLauncher::class')) {
+            return $contents;
+        }
+
+        return $this->appendToArray($contents, '([\'"])launchers\2\s*=>\s*\[', '\\' . self::INERTIA_LAUNCHER . '::class');
     }
 
     /**
@@ -670,16 +715,31 @@ class FrontendInstallCommand extends Command
             return $contents;
         }
 
+        return $this->appendToArray($contents, '\$middlewareGroups\s*=\s*\[\s*([\'"])web\2\s*=>\s*\[', '\App\Http\Middleware\HandleInertiaRequests::class');
+    }
+
+    /**
+     * Append an entry to the multi-line PHP array opened by the given pattern.
+     *
+     * The pattern must contain exactly one capture group.
+     *
+     * @param string $contents
+     * @param string $opening
+     * @param string $entry
+     * @return string|null
+     */
+    protected function appendToArray(string $contents, string $opening, string $entry): ?string
+    {
         $patched = preg_replace_callback(
-            '/(\$middlewareGroups\s*=\s*\[\s*([\'"])web\2\s*=>\s*\[)([^\]]*?)(\R([ \t]*))\]/',
-            function (array $match) {
+            '/(' . $opening . ')([^\]]*?)(\R([ \t]*))\]/',
+            function (array $match) use ($entry) {
                 $entries = rtrim($match[3]);
 
                 if ($entries !== '' && !str_ends_with($entries, ',')) {
                     $entries .= ',';
                 }
 
-                return $match[1] . $entries . "\n" . $match[5] . '    \App\Http\Middleware\HandleInertiaRequests::class,' . $match[4] . ']';
+                return $match[1] . $entries . "\n" . $match[5] . "    {$entry}," . $match[4] . ']';
             },
             $contents,
             1,
@@ -723,20 +783,16 @@ class FrontendInstallCommand extends Command
      * @param bool $typescript
      * @return string
      */
-    protected function bootstrapFile(string $cssStack, bool $typescript, bool $htmx): string
+    protected function bootstrapFile(string $cssStack, bool $typescript): string
     {
         $bootstrapVendorImport = $cssStack === 'bootstrap'
             ? "import 'bootstrap/dist/js/bootstrap.bundle.min.js';\n"
-            : '';
-        $htmxImport = $htmx
-            ? "import 'htmx.org';\n"
             : '';
 
         return $this->renderFrontendStub(
             'entries/' . ($typescript ? 'bootstrap.ts.stub' : 'bootstrap.js.stub'),
             [
                 'bootstrapVendorImport' => $bootstrapVendorImport,
-                'htmxImport' => $htmxImport,
             ]
         );
     }

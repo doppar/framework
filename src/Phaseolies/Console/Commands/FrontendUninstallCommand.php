@@ -61,6 +61,10 @@ class FrontendUninstallCommand extends Command
             $this->restoreFrontendScaffoldState($state, $removeNodeModules);
             $this->forgetFrontendScaffoldState();
 
+            if (($packages = $state['composer'] ?? []) !== [] && !$this->runComposer(['remove', ...$packages])) {
+                $this->displayWarning('Could not remove ' . implode(', ', $packages) . '. Remove them with composer remove.');
+            }
+
             $this->displaySuccess('Frontend scaffolding has been removed and previous files were restored.');
 
             if (!$removeNodeModules && is_dir(base_path('node_modules'))) {

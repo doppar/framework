@@ -2,6 +2,8 @@
 
 namespace Phaseolies\Console\Support;
 
+use Symfony\Component\Process\Process;
+
 trait InteractsWithFrontendScaffoldState
 {
     /**
@@ -196,6 +198,29 @@ trait InteractsWithFrontendScaffoldState
         }
 
         $this->cleanupFrontendDirectories();
+    }
+
+    /**
+     * Run Composer in the application, streaming its output.
+     *
+     * Inside a Composer script, such as create-project, COMPOSER_BINARY points
+     * at the running Composer, which may not be on the PATH.
+     *
+     * @param array<int, string> $arguments
+     * @return bool
+     */
+    protected function runComposer(array $arguments): bool
+    {
+        $binary = getenv('COMPOSER_BINARY');
+        $composer = is_string($binary) && $binary !== '' ? [PHP_BINARY, $binary] : ['composer'];
+
+        $process = new Process([...$composer, ...$arguments, '--no-interaction'], base_path());
+        $process->setTimeout(600);
+        $process->run(function ($type, $buffer) {
+            echo $buffer;
+        });
+
+        return $process->isSuccessful();
     }
 
     /**

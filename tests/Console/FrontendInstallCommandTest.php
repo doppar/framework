@@ -121,8 +121,8 @@ class FrontendInstallCommandTest extends TestCase
         $command = new FrontendInstallCommand();
         $method = new \ReflectionMethod($command, 'packageJson');
 
-        $ssr = $method->invoke($command, 'react', 'none', true, false, true, true);
-        $client = $method->invoke($command, 'vue', 'none', false, false, true, false);
+        $ssr = $method->invoke($command, 'react', 'none', true, true, true);
+        $client = $method->invoke($command, 'vue', 'none', false, true, false);
 
         $this->assertStringContainsString('"@inertiajs/react": "^3.0.0"', $ssr);
         $this->assertStringContainsString('"@inertiajs/vite": "^3.0.0"', $ssr);
@@ -143,6 +143,32 @@ class FrontendInstallCommandTest extends TestCase
         $this->assertStringContainsString("if (typeof window !== 'undefined') {", $entry);
     }
 
+    public function testInertiaLauncherIsAppendedToApplicationLaunchers(): void
+    {
+        $command = new FrontendInstallCommand();
+        $method = new \ReflectionMethod($command, 'registerInertiaLauncher');
+
+        $config = "<?php\n\nreturn [\n    \"launchers\" => [\n        App\\Launchers\\AppLauncher::class,\n        \\Doppar\\Insight\\ProfilerLauncher::class\n    ],\n];\n";
+
+        $patched = $method->invoke($command, $config);
+
+        $this->assertStringContainsString("        \\Doppar\\Insight\\ProfilerLauncher::class,\n        \\Doppar\\InertiaBridge\\InertiaLauncher::class,\n    ],", $patched);
+        $this->assertSame($patched, $method->invoke($command, $patched));
+        $this->assertNull($method->invoke($command, "<?php\n\nreturn [];\n"));
+    }
+
+    public function testInertiaMiddlewareIsAppendedToWebGroup(): void
+    {
+        $command = new FrontendInstallCommand();
+        $method = new \ReflectionMethod($command, 'registerInertiaMiddleware');
+
+        $gateway = "protected array \$middlewareGroups = [\n        'web' => [\n            \\Phaseolies\\Middleware\\CsrfTokenMiddleware::class,\n        ],\n        'api' => [],\n    ];";
+
+        $patched = $method->invoke($command, $gateway);
+
+        $this->assertStringContainsString("CsrfTokenMiddleware::class,\n            \\App\\Http\\Middleware\\HandleInertiaRequests::class,\n        ],\n        'api'", $patched);
+    }
+
     public function testInertiaInstallTracksPagesAndSsrDirectories(): void
     {
         $command = new FrontendInstallCommand();
@@ -159,7 +185,7 @@ class FrontendInstallCommandTest extends TestCase
         $command = new FrontendInstallCommand();
         $method = new \ReflectionMethod($command, 'bootstrapFile');
 
-        $bootstrap = $method->invoke($command, 'bootstrap', true, false);
+        $bootstrap = $method->invoke($command, 'bootstrap', true);
 
         $this->assertStringContainsString("meta[name=\"csrf-token\"]", $bootstrap);
         $this->assertStringContainsString("headers: csrfToken ? { 'X-CSRF-TOKEN': csrfToken } : {}", $bootstrap);
@@ -167,7 +193,6 @@ class FrontendInstallCommandTest extends TestCase
         $this->assertStringNotContainsString('XMLHttpRequest.prototype', $bootstrap);
         $this->assertStringNotContainsString('X-Requested-With', $bootstrap);
         $this->assertStringContainsString("import 'bootstrap/dist/js/bootstrap.bundle.min.js';", $bootstrap);
-        $this->assertStringNotContainsString("import 'htmx.org';", $bootstrap);
         $this->assertStringContainsString('declare global', $bootstrap);
     }
 
@@ -176,7 +201,7 @@ class FrontendInstallCommandTest extends TestCase
         $command = new FrontendInstallCommand();
         $method = new \ReflectionMethod($command, 'bootstrapFile');
 
-        $bootstrap = $method->invoke($command, 'bootstrap', false, false);
+        $bootstrap = $method->invoke($command, 'bootstrap', false);
 
         $this->assertStringContainsString("meta[name=\"csrf-token\"]", $bootstrap);
         $this->assertStringContainsString("headers: csrfToken ? { 'X-CSRF-TOKEN': csrfToken } : {}", $bootstrap);
@@ -184,35 +209,15 @@ class FrontendInstallCommandTest extends TestCase
         $this->assertStringNotContainsString('declare global', $bootstrap);
     }
 
-    public function testBootstrapStubCanImportHtmxSupport(): void
-    {
-        $command = new FrontendInstallCommand();
-        $method = new \ReflectionMethod($command, 'bootstrapFile');
-
-        $bootstrap = $method->invoke($command, 'none', false, true);
-
-        $this->assertStringContainsString("import 'htmx.org';", $bootstrap);
-    }
-
     public function testVuePackageJsonUsesViteSevenCompatiblePluginVersion(): void
     {
         $command = new FrontendInstallCommand();
         $method = new \ReflectionMethod($command, 'packageJson');
 
-        $packageJson = $method->invoke($command, 'vue', 'tailwind', true, false);
+        $packageJson = $method->invoke($command, 'vue', 'tailwind', true);
 
         $this->assertStringContainsString('"vite": "^7.0.0"', $packageJson);
         $this->assertStringContainsString('"@vitejs/plugin-vue": "^6.0.0"', $packageJson);
-    }
-
-    public function testPackageJsonCanIncludeHtmxDependency(): void
-    {
-        $command = new FrontendInstallCommand();
-        $method = new \ReflectionMethod($command, 'packageJson');
-
-        $packageJson = $method->invoke($command, 'vanilla', 'none', false, true);
-
-        $this->assertStringContainsString('"htmx.org": "^2.0.9"', $packageJson);
     }
 
     public function testTailwindCssIncludesExplicitSourceDirectives(): void
