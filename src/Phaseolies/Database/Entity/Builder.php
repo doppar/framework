@@ -2384,19 +2384,15 @@ class Builder
 
         if (!empty($query->groupBy)) {
             $subQuery = clone $query;
-            $subQuery->fields = $query->groupBy;
+            $subQuery->fields = ['COUNT(*)'];
 
             $subSql = $subQuery->toSql();
-            [$whereSql, $whereBindings] = $subQuery->buildWhereClause();
 
             $countSql = "SELECT COUNT(*) as aggregate FROM ($subSql) as count_subquery";
 
             try {
                 $stmt = $this->pdo->prepare($countSql);
-                $index = 1;
-                foreach ($whereBindings as $value) {
-                    $stmt->bindValue($index++, $value, $this->getPdoParamType($value));
-                }
+                $subQuery->bindAllValues($stmt);
                 $stmt->execute();
                 $result = $stmt->fetch(PDO::FETCH_ASSOC);
                 return (int) ($result['aggregate'] ?? 0);
@@ -2884,7 +2880,7 @@ class Builder
         try {
             $stmt = $this->pdo->prepare($sql);
 
-            $this->bindAllValues($stmt, $setBindings);
+            $this->bindWriteValues($stmt, $setBindings);
 
             return $stmt->execute();
         } catch (PDOException $e) {
@@ -2933,7 +2929,7 @@ class Builder
 
         try {
             $stmt = $this->pdo->prepare($sql);
-            $this->bindAllValues($stmt);
+            $this->bindWriteValues($stmt);
 
             return $stmt->execute();
         } catch (PDOException $e) {
