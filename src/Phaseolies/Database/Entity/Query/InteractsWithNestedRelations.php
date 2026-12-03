@@ -51,8 +51,8 @@ trait InteractsWithNestedRelations
 
         $subqueryParts = [];
         $currentModel = $model;
-        $previousTable = $this->table;
-        $previousKey = null;
+        $parent = $this->tableReference();
+        $usedNames = [$parent];
         $relatedTables = [];
 
         foreach ($relations as $index => $relation) {
@@ -64,49 +64,38 @@ trait InteractsWithNestedRelations
             $relationType = $currentModel->getLastRelationType();
             $relatedModel = $currentModel->getLastRelatedModel();
             $foreignKey = $currentModel->getLastForeignKey();
-            $localKey = $currentModel->getLastLocalKey();
 
             $relatedModelInstance = new $relatedModel();
             $relatedTable = $relatedModelInstance->getTable();
             $relatedPrimaryKey = $relatedModelInstance->getKeyName();
-            $relatedTables[] = [$relatedModel, $relatedTable];
 
-            if ($index === 0) {
-                if ($relationType === 'bindToMany') {
-                    $pivotTable = $currentModel->getLastPivotTable();
-                    $relatedKey = $currentModel->getLastRelatedKey();
+            if ($relationType === 'bindToMany') {
+                $relatedKey = $currentModel->getLastRelatedKey();
+                [$sourceSql, $pivot] = $this->subqueryTable($currentModel->getLastPivotTable(), $usedNames);
+                [$relatedSql, $related] = $this->subqueryTable($relatedTable, $usedNames);
 
-                    $subqueryParts['from'] = $quote($pivotTable);
-                    $subqueryParts['joins'][] = "INNER JOIN {$quote($relatedTable)} ON {$quote($relatedTable)}.{$quote($relatedPrimaryKey)} = {$quote($pivotTable)}.{$quote($relatedKey)}";
-                    $subqueryParts['where'] = "{$quote($pivotTable)}.{$quote($foreignKey)} = {$quote($this->table)}.{$quote($localKey)}";
-
-                    $previousTable = $relatedTable;
-                    $previousKey = $relatedPrimaryKey;
-                } else {
-                    $subqueryParts['from'] = $quote($relatedTable);
-                    $subqueryParts['where'] = "{$quote($relatedTable)}.{$quote($foreignKey)} = {$quote($this->table)}.{$quote($localKey)}";
-
-                    $previousTable = $relatedTable;
-                    $previousKey = $relatedPrimaryKey;
-                }
+                $link = "{$quote($pivot)}.{$quote($foreignKey)} = {$quote($parent)}.{$quote($currentModel->getKeyName())}";
+                $relatedJoin = "INNER JOIN {$relatedSql} ON {$quote($related)}.{$quote($relatedPrimaryKey)} = {$quote($pivot)}.{$quote($relatedKey)}";
             } else {
-                if ($relationType === 'bindToMany') {
-                    $pivotTable = $currentModel->getLastPivotTable();
-                    $relatedKey = $currentModel->getLastRelatedKey();
+                [$sourceSql, $related] = $this->subqueryTable($relatedTable, $usedNames);
 
-                    $subqueryParts['joins'][] = "INNER JOIN {$quote($pivotTable)} ON {$quote($pivotTable)}.{$quote($foreignKey)} = {$quote($previousTable)}.{$quote($previousKey)}";
-                    $subqueryParts['joins'][] = "INNER JOIN {$quote($relatedTable)} ON {$quote($relatedTable)}.{$quote($relatedPrimaryKey)} = {$quote($pivotTable)}.{$quote($relatedKey)}";
-
-                    $previousTable = $relatedTable;
-                    $previousKey = $relatedPrimaryKey;
-                } else {
-                    $subqueryParts['joins'][] = "INNER JOIN {$quote($relatedTable)} ON {$quote($relatedTable)}.{$quote($foreignKey)} = {$quote($previousTable)}.{$quote($previousKey)}";
-
-                    $previousTable = $relatedTable;
-                    $previousKey = $relatedPrimaryKey;
-                }
+                $link = "{$quote($related)}.{$quote($foreignKey)} = {$quote($parent)}.{$quote($currentModel->getLastLocalKey())}";
+                $relatedJoin = null;
             }
 
+            if ($index === 0) {
+                $subqueryParts['from'] = $sourceSql;
+                $subqueryParts['where'] = $link;
+            } else {
+                $subqueryParts['joins'][] = "INNER JOIN {$sourceSql} ON {$link}";
+            }
+
+            if ($relatedJoin !== null) {
+                $subqueryParts['joins'][] = $relatedJoin;
+            }
+
+            $relatedTables[] = [$relatedModel, $related];
+            $parent = $related;
             $currentModel = $relatedModelInstance;
         }
 
@@ -129,13 +118,13 @@ trait InteractsWithNestedRelations
         $subQueryBuilder = $currentModel->query($this->connectionName);
 
         // Apply callback conditions on the final table
-        if ($callback && $previousTable) {
+        if ($callback) {
             $callback($subQueryBuilder);
 
-            $subquery .= $this->compileCallbackConditions($subQueryBuilder, $previousTable, $bindings);
+            $subquery .= $this->compileCallbackConditions($subQueryBuilder, $currentModel->getTable(), $bindings, $parent);
         }
 
-        if (($softDeleteConstraint = $subQueryBuilder->compileSoftDeleteConstraint($previousTable)) !== null) {
+        if (($softDeleteConstraint = $subQueryBuilder->compileSoftDeleteConstraint($parent)) !== null) {
             $subquery .= " AND {$softDeleteConstraint}";
         }
 
