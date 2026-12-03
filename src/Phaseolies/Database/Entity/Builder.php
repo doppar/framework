@@ -714,11 +714,12 @@ class Builder
      * Filter records that don't have any related records in the given relationship
      *
      * @param string $relation
+     * @param callable|null $callback
      * @return self
      */
-    public function absent(string $relation): self
+    public function absent(string $relation, ?callable $callback = null): self
     {
-        return $this->handleRelationshipExists($relation, null, 'AND', 'NOT EXISTS');
+        return $this->handleRelationshipExists($relation, $callback, 'AND', 'NOT EXISTS');
     }
 
     /**
@@ -726,11 +727,12 @@ class Builder
      * using OR condition with previous where clauses
      *
      * @param string $relation
+     * @param callable|null $callback
      * @return self
      */
-    public function orAbsent(string $relation): self
+    public function orAbsent(string $relation, ?callable $callback = null): self
     {
-        return $this->handleRelationshipExists($relation, null, 'OR', 'NOT EXISTS');
+        return $this->handleRelationshipExists($relation, $callback, 'OR', 'NOT EXISTS');
     }
 
     /**
