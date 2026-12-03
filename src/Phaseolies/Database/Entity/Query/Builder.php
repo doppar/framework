@@ -5,7 +5,6 @@ namespace Phaseolies\Database\Entity\Query;
 use PDOStatement;
 use PDOException;
 use PDO;
-use Phaseolies\Support\Facades\URL;
 use Phaseolies\Support\Collection;
 
 class Builder
@@ -769,47 +768,21 @@ class Builder
      * Paginate the query results.
      *
      * @param int $perPage
-     * @param int $page
      * @return array
      */
     public function paginate(int $perPage): array
     {
-        $page = request()->page ?? 1;
-
-        if (!is_int($perPage) || $perPage <= 0) {
+        if ($perPage <= 0) {
             $perPage = 15;
         }
 
         $countQuery = clone $this;
-        $total = $countQuery->count();
 
-        $offset = ($page - 1) * $perPage;
-        $results = $this->limit($perPage)->offset($offset)->get()->all();
-
-        $lastPage = max(ceil($total / $perPage), 1);
-        $path = URL::current();
-        $from = $offset + 1;
-        $to = min($offset + $perPage, $total);
-
-        $firstPageUrl = "{$path}?page=1";
-        $lastPageUrl = "{$path}?page={$lastPage}";
-        $nextPageUrl = $page < $lastPage ? "{$path}?page=" . ($page + 1) : null;
-        $prevPageUrl = $page > 1 ? "{$path}?page=" . ($page - 1) : null;
-
-        return [
-            'data' => $results,
-            'first_page_url' => $firstPageUrl,
-            'last_page_url' => $lastPageUrl,
-            'next_page_url' => $nextPageUrl,
-            'previous_page_url' => $prevPageUrl,
-            'path' => $path,
-            'from' => $from,
-            'to' => $to,
-            'total' => $total,
-            'per_page' => $perPage,
-            'current_page' => (int) $page,
-            'last_page' => (int) $lastPage,
-        ];
+        return $this->buildPagination(
+            $perPage,
+            $countQuery->count(),
+            fn(int $offset) => $this->limit($perPage)->offset($offset)->get()->all()
+        );
     }
 
     /**

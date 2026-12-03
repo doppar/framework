@@ -15,6 +15,7 @@ trait InteractsWithCursorPagination
      */
     public function cursorPaginate(int $perPage = 15, string $cursorColumn = 'id', string $direction = 'asc', ?string $cursor = null): array
     {
+        $perPage     = $perPage > 0 ? $perPage : 15;
         $direction   = strtolower($direction) === 'desc' ? 'desc' : 'asc';
         $operator    = $direction === 'asc' ? '>' : '<';
         $cursorValue = $cursor ? $this->decodeCursor($cursor) : null;
@@ -77,12 +78,10 @@ trait InteractsWithCursorPagination
      */
     protected function decodeCursor(string $cursor): mixed
     {
-        try {
-            $decoded = json_decode(base64_decode($cursor), true);
-            return $decoded['v'] ?? null;
-        } catch (\Throwable $e) {
-            return null;
-        }
+        $decoded = json_decode((string) base64_decode($cursor, true), true);
+        $value = is_array($decoded) ? ($decoded['v'] ?? null) : null;
+
+        return is_scalar($value) ? $value : null;
     }
 
     /**
@@ -109,5 +108,49 @@ trait InteractsWithCursorPagination
     protected function getCurrentPath(): string
     {
         return \Phaseolies\Support\Facades\URL::current();
+    }
+
+    /**
+     * Get the requested page number, or 1 when it is not a positive integer
+     *
+     * @return int
+     */
+    protected function resolveCurrentPage(): int
+    {
+        $page = filter_var(request()->page, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+
+        return $page === false ? 1 : $page;
+    }
+
+    /**
+     * Build the paginate() payload for the requested page
+     *
+     * @param int $perPage
+     * @param int $total
+     * @param \Closure(int): array $fetchPage
+     * @return array
+     */
+    protected function buildPagination(int $perPage, int $total, \Closure $fetchPage): array
+    {
+        $page = $this->resolveCurrentPage();
+        $lastPage = max((int) ceil($total / $perPage), 1);
+        $offset = $page <= $lastPage ? ($page - 1) * $perPage : null;
+        $results = $offset === null ? [] : $fetchPage($offset);
+        $path = $this->getCurrentPath();
+
+        return [
+            'data' => $results,
+            'first_page_url' => "{$path}?page=1",
+            'last_page_url' => "{$path}?page={$lastPage}",
+            'next_page_url' => $page < $lastPage ? "{$path}?page=" . ($page + 1) : null,
+            'previous_page_url' => $page > 1 ? "{$path}?page=" . ($page - 1) : null,
+            'path' => $path,
+            'from' => empty($results) ? 0 : $offset + 1,
+            'to' => empty($results) ? 0 : $offset + count($results),
+            'total' => $total,
+            'per_page' => $perPage,
+            'current_page' => $page,
+            'last_page' => $lastPage,
+        ];
     }
 }
