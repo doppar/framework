@@ -1835,7 +1835,7 @@ class Builder
 
         foreach ($models as $model) {
             $key = $model->{$localKey};
-            $relatedItems = $grouped[$key] ?? [];
+            $relatedItems = $key === null ? [] : ($grouped[$key] ?? []);
 
             $model->setRelation(
                 $relation,
@@ -2038,8 +2038,8 @@ class Builder
         // Set the count on each model
         $countAttribute = $relation . '_count';
         foreach ($models as $model) {
-            $key = $model->getKey();
-            $model->{$countAttribute} = $counts[$key] ?? 0;
+            $key = $model->{$localKey};
+            $model->{$countAttribute} = $key === null ? 0 : ($counts[$key] ?? 0);
         }
     }
 
