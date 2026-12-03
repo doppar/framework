@@ -924,74 +924,6 @@ class Builder
     }
 
     /**
-     * Build individual condition clause
-     *
-     * @param string $column
-     * @param string $operator
-     * @param mixed $value
-     * @param callable $escapeValue
-     * @return string
-     */
-    private function buildConditionClause(string $column, string $operator, $value, callable $escapeValue): string
-    {
-        if ($value === null) {
-            if ($operator === '=') {
-                return " AND {$column} IS NULL";
-            } elseif ($operator === '!=') {
-                return " AND {$column} IS NOT NULL";
-            }
-        } elseif ($operator === 'IN' || $operator === 'NOT IN') {
-            if (empty($value)) {
-                // Empty IN clause is always false, empty NOT IN always true
-                return $operator === 'IN' ? " AND 1=0" : " AND 1=1";
-            } else {
-                $escapedValues = $escapeValue($value);
-                return " AND {$column} {$operator} {$escapedValues}";
-            }
-        } elseif ($operator === 'LIKE' || $operator === 'NOT LIKE') {
-            $escapedValue = $escapeValue($value);
-            return " AND {$column} {$operator} {$escapedValue}";
-        } else {
-            $escapedValue = $escapeValue($value);
-            return " AND {$column} {$operator} {$escapedValue}";
-        }
-
-        return '';
-    }
-
-    /**
-     * Properly escape values based on type
-     *
-     * @param mixed $value
-     * @return string
-     */
-    private function escapeValue($value): string
-    {
-        if ($value === null) {
-            return 'NULL';
-        }
-
-        if (is_bool($value)) {
-            return $value ? 'TRUE' : 'FALSE';
-        }
-
-        if (is_numeric($value)) {
-            return $value;
-        }
-
-        // For arrays, handle each element
-        if (is_array($value)) {
-            $escapedValues = array_map(function ($v) {
-                return $this->escapeValue($v);
-            }, $value);
-            return '(' . implode(', ', $escapedValues) . ')';
-        }
-
-        // For strings, use proper quoting
-        return $this->pdo->quote($value);
-    }
-
-    /**
      * Conditionally add clauses to the query
      * Only executes callback when condition is strictly true or has a non-empty value
      * (0 and false will not trigger the callback)
@@ -3314,10 +3246,6 @@ class Builder
         if (func_num_args() === 3) {
             $value = $operator;
             $operator = '=';
-        }
-
-        if (str_contains($relation, '.')) {
-            return $this->whereLinkedNested($relation, $column, $operator, $value);
         }
 
         return $this->present($relation, function ($query) use ($column, $operator, $value) {
