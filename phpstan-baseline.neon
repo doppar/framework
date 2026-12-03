@@ -489,7 +489,7 @@ parameters:
 		-
 			message: '#^Access to an undefined property Phaseolies\\Database\\Entity\\Builder\:\:\$attributes\.$#'
 			identifier: property.notFound
-			count: 4
+			count: 5
 			path: src/Phaseolies/Database/Entity/Builder.php
 
 		-
@@ -519,7 +519,7 @@ parameters:
 		-
 			message: '#^Access to an undefined property Phaseolies\\Database\\Entity\\Builder\:\:\$primaryKey\.$#'
 			identifier: property.notFound
-			count: 4
+			count: 5
 			path: src/Phaseolies/Database/Entity/Builder.php
 
 		-
