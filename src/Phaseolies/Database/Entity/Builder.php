@@ -19,7 +19,6 @@ use Phaseolies\Database\Entity\Query\{
     InteractsWithCursorPagination,
     InteractsWithSoftDeleteScope
 };
-use Phaseolies\Support\Facades\URL;
 use Phaseolies\Support\Contracts\Encryptable;
 use Phaseolies\Support\Collection;
 use Phaseolies\Database\Entity\Model;
@@ -2502,48 +2501,23 @@ class Builder
     /**
      * Paginate the query results.
      *
-     * @param int $perPage
-     * @param int $page
+     * @param int|null $perPage
      * @return array
      */
     public function paginate(?int $perPage = null): array
     {
         $query = clone $this;
-        $page = request()->page ?? 1;
         $perPage = $perPage ?? $query->rowPerPage;
 
-        if (!is_int($perPage) || $perPage <= 0) {
+        if ($perPage <= 0) {
             $perPage = 15;
         }
 
-        $offset = ($page - 1) * $perPage;
-        $total = $query->count();
-        $results = $query->limit($perPage)->offset($offset)->get()->all();
-
-        $lastPage = max(ceil($total / $perPage), 1);
-        $path = URL::current();
-        $from = $offset + 1;
-        $to = min($offset + $perPage, $total);
-
-        $firstPageUrl = "{$path}?page=1";
-        $lastPageUrl = "{$path}?page={$lastPage}";
-        $nextPageUrl = $page < $lastPage ? "{$path}?page=" . ($page + 1) : null;
-        $prevPageUrl = $page > 1 ? "{$path}?page=" . ($page - 1) : null;
-
-        return [
-            'data' => $results,
-            'first_page_url' => $firstPageUrl,
-            'last_page_url' => $lastPageUrl,
-            'next_page_url' => $nextPageUrl,
-            'previous_page_url' => $prevPageUrl,
-            'path' => $path,
-            'from' => $from,
-            'to' => $to,
-            'total' => $total,
-            'per_page' => $perPage,
-            'current_page' => $page,
-            'last_page' => $lastPage,
-        ];
+        return $this->buildPagination(
+            $perPage,
+            $query->count(),
+            fn(int $offset) => $query->limit($perPage)->offset($offset)->get()->all()
+        );
     }
 
     /**
