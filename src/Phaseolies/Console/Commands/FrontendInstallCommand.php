@@ -80,6 +80,12 @@ class FrontendInstallCommand extends Command
                 ? strtolower($this->choice('Which package manager should be used?', ['npm', 'pnpm', 'yarn'], 0))
                 : 'npm';
 
+            $requiresBridge = $inertia && !class_exists(self::INERTIA_LAUNCHER);
+
+            if ($requiresBridge && !$this->requireInertiaBridge()) {
+                $inertia = $ssr = $requiresBridge = false;
+            }
+
             $options = [
                 'cssStack' => $cssStack,
                 'framework' => $framework,
@@ -91,30 +97,27 @@ class FrontendInstallCommand extends Command
                 'force' => (bool) $this->option('force'),
             ];
 
-            $requiresBridge = $inertia && !class_exists(self::INERTIA_LAUNCHER);
-
-            if ($requiresBridge && !$this->requireInertiaBridge()) {
-                return Command::FAILURE;
-            }
-
             $state = $this->newFrontendScaffoldState($options);
 
             if ($requiresBridge) {
                 $state['composer'] = ['doppar/inertia-bridge'];
+                $this->saveFrontendScaffoldState($state);
             }
 
-            $this->trackFrontendDirectories($state, $inertia);
-            $this->ensureClientDirectories();
-            $this->prepareDependencyArtifacts($state, $packageManager, $installDependencies);
-            $this->writeFrontendFiles($options, $state);
-            $manualSteps = $inertia ? $this->installInertiaServerSide($state) : [];
+            try {
+                $this->trackFrontendDirectories($state, $inertia);
+                $this->ensureClientDirectories();
+                $this->prepareDependencyArtifacts($state, $packageManager, $installDependencies);
+                $this->writeFrontendFiles($options, $state);
+                $manualSteps = $inertia ? $this->installInertiaServerSide($state, $ssr) : [];
 
-            if ($installDependencies) {
-                $this->rememberFrontendDirectoryLifecycle($state, base_path('node_modules'));
-                $this->installNodeDependencies($packageManager);
+                if ($installDependencies) {
+                    $this->rememberFrontendDirectoryLifecycle($state, base_path('node_modules'));
+                    $this->installNodeDependencies($packageManager);
+                }
+            } finally {
+                $this->saveFrontendScaffoldState($state);
             }
-
-            $this->saveFrontendScaffoldState($state);
 
             $this->displaySuccess('Frontend scaffolding installed successfully.');
             $this->line('<fg=cyan>Client folder</>  : <fg=white>' . client_path() . '</>');
@@ -314,6 +317,10 @@ class FrontendInstallCommand extends Command
     {
         foreach ($this->trackedFrontendDirectories($inertia) as $directory) {
             $this->rememberFrontendDirectoryLifecycle($state, $directory);
+        }
+
+        if (!$inertia) {
+            $this->rememberFrontendDirectoryLifecycle($state, template_path('views/layouts'), true);
         }
     }
 
@@ -592,12 +599,13 @@ class FrontendInstallCommand extends Command
     }
 
     /**
-     * Wire the Inertia middleware and welcome page into the application.
+     * Wire the Inertia launcher, middleware and welcome page into the application.
      *
      * @param array<string, mixed> $state
+     * @param bool $ssr
      * @return array<int, string>
      */
-    protected function installInertiaServerSide(array &$state): array
+    protected function installInertiaServerSide(array &$state, bool $ssr = false): array
     {
         if (!$this->patchFrontendFile($state, base_path('runtime/config/app.php'), fn(string $contents) => $this->registerInertiaLauncher($contents))) {
             return [
@@ -613,9 +621,7 @@ class FrontendInstallCommand extends Command
         if (!is_file($middleware)) {
             $this->rememberFrontendFileMutation($state, $middleware);
 
-            $process = new Process([PHP_BINARY, base_path('pool'), 'inertia:middleware'], base_path());
-
-            if ($process->run() !== 0 || !is_file($middleware)) {
+            if (!$this->generateInertiaMiddleware() || !is_file($middleware)) {
                 return [
                     'Create the Inertia middleware with `php pool inertia:middleware`.',
                     'Add \\App\\Http\\Middleware\\HandleInertiaRequests::class to the "web" middleware group in src/Http/Gateway.php.',
@@ -624,6 +630,10 @@ class FrontendInstallCommand extends Command
             }
 
             $this->line("  <fg=green>Wrote</> <fg=white>{$middleware}</>");
+        }
+
+        if (!$ssr) {
+            $this->patchFrontendFile($state, base_path('env.toml'), fn(string $contents) => $this->disableInertiaSsr($contents));
         }
 
         $steps = [];
@@ -640,6 +650,16 @@ class FrontendInstallCommand extends Command
     }
 
     /**
+     * Generate the Inertia middleware in a fresh process that loads the bridge launcher.
+     *
+     * @return bool
+     */
+    protected function generateInertiaMiddleware(): bool
+    {
+        return (new Process([PHP_BINARY, base_path('pool'), 'inertia:middleware'], base_path()))->run() === 0;
+    }
+
+    /**
      * Install the Inertia bridge package with Composer.
      *
      * @return bool
@@ -652,10 +672,24 @@ class FrontendInstallCommand extends Command
             return true;
         }
 
-        $this->displayError('Inertia requires the doppar/inertia-bridge package, which could not be installed.');
-        $this->line('<fg=yellow>Install it with</> <fg=white>composer require doppar/inertia-bridge</> <fg=yellow>and run</> <fg=white>php pool frontend:install</> <fg=yellow>again.</>');
+        $this->displayWarning('doppar/inertia-bridge could not be installed, so the frontend is set up without Inertia. Run `composer require doppar/inertia-bridge` and `php pool frontend:install --force` to add it.');
 
         return false;
+    }
+
+    /**
+     * Turn off Inertia SSR for an app built without an SSR entry.
+     *
+     * @param string $contents
+     * @return string
+     */
+    protected function disableInertiaSsr(string $contents): string
+    {
+        if (preg_match('/^\s*INERTIA_SSR\s*=/m', $contents)) {
+            return $contents;
+        }
+
+        return rtrim($contents) . "\n\nINERTIA_SSR = false\n";
     }
 
     /**
@@ -732,21 +766,42 @@ class FrontendInstallCommand extends Command
     {
         $patched = preg_replace_callback(
             '/(' . $opening . ')([^\]]*?)(\R([ \t]*))\]/',
-            function (array $match) use ($entry) {
-                $entries = rtrim($match[3]);
-
-                if ($entries !== '' && !str_ends_with($entries, ',')) {
-                    $entries .= ',';
-                }
-
-                return $match[1] . $entries . "\n" . $match[5] . "    {$entry}," . $match[4] . ']';
-            },
+            fn(array $match) => $match[1] . $this->withTrailingComma($match[3]) . "\n" . $match[5] . "    {$entry}," . $match[4] . ']',
             $contents,
             1,
             $count
         );
 
         return $count === 1 ? $patched : null;
+    }
+
+    /**
+     * Ensure the last entry of PHP array entries ends with a comma.
+     *
+     * @param string $entries
+     * @return string
+     */
+    protected function withTrailingComma(string $entries): string
+    {
+        $offset = 0;
+        $end = null;
+        $last = null;
+
+        foreach (token_get_all('<?php ' . $entries) as $token) {
+            $text = is_array($token) ? $token[1] : $token;
+            $offset += strlen($text);
+
+            if (!is_array($token) || !in_array($token[0], [T_OPEN_TAG, T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) {
+                $last = $text;
+                $end = $offset - 6;
+            }
+        }
+
+        if ($end === null || $last === ',') {
+            return rtrim($entries);
+        }
+
+        return rtrim(substr($entries, 0, $end) . ',' . substr($entries, $end));
     }
 
     /**

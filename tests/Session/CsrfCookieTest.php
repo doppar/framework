@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Session;
 
+use Phaseolies\DI\Container;
 use Phaseolies\Http\Request;
 use Phaseolies\Middleware\CsrfTokenMiddleware;
 use Phaseolies\Session\Stores\ArrayStore;
@@ -97,6 +98,30 @@ class CsrfCookieTest extends TestCase
         $request->headers->set('X-XSRF-TOKEN', 'cookie-token');
 
         $this->assertSame('meta-token', $this->tokenFrom($request));
+    }
+
+    public function test_a_matching_xsrf_header_passes_verification(): void
+    {
+        Container::setInstance(new class extends Container {
+            public function getRelaxablePaths(): array
+            {
+                return [];
+            }
+        });
+
+        try {
+            $session = $this->session();
+            $request = $this->request($session);
+            $request->headers->set('X-XSRF-TOKEN', $session->token());
+
+            $this->assertTrue((new CsrfTokenMiddleware())->isTokenMatch($request));
+
+            $request->headers->set('X-XSRF-TOKEN', 'forged');
+
+            $this->assertFalse((new CsrfTokenMiddleware())->isTokenMatch($request));
+        } finally {
+            Container::forgetInstance();
+        }
     }
 
     private function tokenFrom(Request $request): mixed

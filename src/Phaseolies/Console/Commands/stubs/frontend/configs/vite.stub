@@ -40,7 +40,7 @@ function dopparHotFile() {
 }
 
 export default defineConfig(({ command }) => ({
-    base: command === 'build' ? '/build/' : '/',
+    base: command === 'build' ? './' : '/',
     plugins: [
 {{ pluginArray }}
     ],

@@ -92,14 +92,14 @@ class FrontendInstallCommandTest extends TestCase
         $this->assertStringContainsString("import App from './App';", $entryFile);
     }
 
-    public function testViteConfigServesBuiltChunksFromBuildDirectory(): void
+    public function testViteConfigResolvesBuiltChunksRelativeToTheBuild(): void
     {
         $command = new FrontendInstallCommand();
         $method = new \ReflectionMethod($command, 'viteConfig');
 
         $config = $method->invoke($command, 'react', false);
 
-        $this->assertStringContainsString("base: command === 'build' ? '/build/' : '/',", $config);
+        $this->assertStringContainsString("base: command === 'build' ? './' : '/',", $config);
         $this->assertStringNotContainsString('@inertiajs/vite', $config);
     }
 
@@ -155,6 +155,42 @@ class FrontendInstallCommandTest extends TestCase
         $this->assertStringContainsString("        \\Doppar\\Insight\\ProfilerLauncher::class,\n        \\Doppar\\InertiaBridge\\InertiaLauncher::class,\n    ],", $patched);
         $this->assertSame($patched, $method->invoke($command, $patched));
         $this->assertNull($method->invoke($command, "<?php\n\nreturn [];\n"));
+    }
+
+    public function testTrailingCommaIsPlacedBeforeTrailingComments(): void
+    {
+        $command = new FrontendInstallCommand();
+        $method = new \ReflectionMethod($command, 'withTrailingComma');
+
+        $this->assertSame("\n    A::class, // note", $method->invoke($command, "\n    A::class // note\n"));
+        $this->assertSame("\n    A::class, # note", $method->invoke($command, "\n    A::class # note"));
+        $this->assertSame("\n    A::class, /* note */", $method->invoke($command, "\n    A::class /* note */"));
+        $this->assertSame("\n    A::class, // note", $method->invoke($command, "\n    A::class, // note"));
+        $this->assertSame("\n    A::class,", $method->invoke($command, "\n    A::class"));
+        $this->assertSame("\n    // A::class", $method->invoke($command, "\n    // A::class\n"));
+        $this->assertSame('', $method->invoke($command, "\n"));
+    }
+
+    public function testWelcomeRouteIsRenderedThroughInertia(): void
+    {
+        $command = new FrontendInstallCommand();
+        $method = new \ReflectionMethod($command, 'renderWelcomeWithInertia');
+
+        $patched = $method->invoke($command, "    {\n        return view('welcome');\n    }\n");
+
+        $this->assertStringContainsString("        return inertia('Welcome', [\n            'version' => 'v' . \\Phaseolies\\Application::VERSION,", $patched);
+        $this->assertStringContainsString("            'logoUrl' => enqueue('logo.png'),\n        ]);\n    }", $patched);
+        $this->assertSame($patched, $method->invoke($command, $patched));
+        $this->assertNull($method->invoke($command, "        return view('home');\n"));
+    }
+
+    public function testInertiaSsrIsDisabledOnceInEnvFile(): void
+    {
+        $command = new FrontendInstallCommand();
+        $method = new \ReflectionMethod($command, 'disableInertiaSsr');
+
+        $this->assertSame("APP_NAME = \"Doppar\"\n\nINERTIA_SSR = false\n", $method->invoke($command, "APP_NAME = \"Doppar\"\n\n"));
+        $this->assertSame("INERTIA_SSR = true\n", $method->invoke($command, "INERTIA_SSR = true\n"));
     }
 
     public function testInertiaMiddlewareIsAppendedToWebGroup(): void

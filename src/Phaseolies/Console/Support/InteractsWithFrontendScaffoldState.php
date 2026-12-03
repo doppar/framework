@@ -123,9 +123,10 @@ trait InteractsWithFrontendScaffoldState
      *
      * @param array<string, mixed> $state
      * @param string $path
+     * @param bool $onlyIfEmpty
      * @return void
      */
-    protected function rememberFrontendDirectoryLifecycle(array &$state, string $path): void
+    protected function rememberFrontendDirectoryLifecycle(array &$state, string $path, bool $onlyIfEmpty = false): void
     {
         if (isset($state['directories'][$path])) {
             return;
@@ -133,6 +134,7 @@ trait InteractsWithFrontendScaffoldState
 
         $state['directories'][$path] = [
             'existed_before' => is_dir($path),
+            'only_if_empty' => $onlyIfEmpty,
         ];
     }
 
@@ -194,6 +196,14 @@ trait InteractsWithFrontendScaffoldState
                 continue;
             }
 
+            if ($entry['only_if_empty'] ?? false) {
+                if ($this->isDirectoryEmpty($path)) {
+                    rmdir($path);
+                }
+
+                continue;
+            }
+
             $this->deleteDirectoryRecursively($path);
         }
 
@@ -224,7 +234,7 @@ trait InteractsWithFrontendScaffoldState
     }
 
     /**
-     * Remove empty client, build and layout directories left after uninstall.
+     * Remove empty client/build directories left after uninstall.
      *
      * @return void
      */
@@ -238,7 +248,6 @@ trait InteractsWithFrontendScaffoldState
             base_path('client/css'),
             base_path('client'),
             public_path('build'),
-            template_path('views/layouts'),
         ] as $directory) {
             if (is_dir($directory) && $this->isDirectoryEmpty($directory)) {
                 rmdir($directory);
