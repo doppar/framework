@@ -2389,19 +2389,7 @@ class Builder
             $this->fields = [];
         }
 
-        $processedExpression = $expression;
-        if (!empty($bindings)) {
-            foreach ($bindings as $value) {
-                $processedExpression = preg_replace(
-                    '/\?/',
-                    is_numeric($value) ? $value : "'" . $this->pdo->quote($value) . "'",
-                    $processedExpression,
-                    1
-                );
-            }
-        }
-
-        $this->fields[] = $processedExpression;
+        $this->fields[] = $this->interpolateRawBindings($expression, $bindings);
 
         return $this;
     }
