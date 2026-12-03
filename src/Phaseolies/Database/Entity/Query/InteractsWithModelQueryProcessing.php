@@ -415,11 +415,11 @@ trait InteractsWithModelQueryProcessing
     {
         $this->assertCreatableIsDefined();
 
-        $creatableAttributes = [];
-        foreach ($this->creatable as $attribute) {
-            if (isset($this->attributes[$attribute])) {
-                $creatableAttributes[$attribute] = $this->attributes[$attribute];
-            }
+        $creatableAttributes = array_intersect_key($this->attributes, array_flip($this->creatable));
+
+        $primaryKey = $this->primaryKey;
+        if (array_key_exists($primaryKey, $creatableAttributes) && $creatableAttributes[$primaryKey] === null) {
+            unset($creatableAttributes[$primaryKey]);
         }
 
         return $creatableAttributes;
