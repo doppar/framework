@@ -1058,21 +1058,17 @@ class Builder
             throw new \InvalidArgumentException("Column {$column} does not exist in table {$this->table}");
         }
 
-        $sql = "SELECT DISTINCT {$column} FROM {$this->table}";
-
-        [$whereSql, $whereBindings] = $this->buildWhereClause();
-        if ($whereSql) {
-            $sql .= ' WHERE ' . $whereSql;
-        }
-
-        if (!empty($this->orderBy)) {
-            $orderByStrings = array_map(fn($o) => "$o[0] $o[1]", $this->orderBy);
-            $sql .= ' ORDER BY ' . implode(', ', $orderByStrings);
-        }
+        $query = clone $this;
+        $query->fields = ["DISTINCT {$this->tableReference()}.{$column}"];
+        $query->groupBy = [];
+        $query->conditions = array_values(array_filter(
+            $query->conditions,
+            fn($condition) => ($condition['type'] ?? null) !== 'RAW_GROUP_BY'
+        ));
 
         try {
-            $stmt = $this->pdo->prepare($sql);
-            $this->bindAllValues($stmt);
+            $stmt = $this->pdo->prepare($query->toSql());
+            $query->bindAllValues($stmt);
             $stmt->execute();
 
             return new Collection('array', $stmt->fetchAll(PDO::FETCH_COLUMN, 0));
