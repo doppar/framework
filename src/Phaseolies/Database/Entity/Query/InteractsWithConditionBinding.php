@@ -186,45 +186,66 @@ trait InteractsWithConditionBinding
     }
 
     /**
-     * Bind all values to a prepared statement
+     * Get the bindings of a SELECT in the order its placeholders appear
+     *
+     * @return array
+     */
+    protected function getSelectBindings(): array
+    {
+        [, $bindings] = $this->buildWhereClause();
+
+        foreach ($this->conditions as $condition) {
+            if (isset($condition['type']) && $condition['type'] === 'RAW_GROUP_BY') {
+                array_push($bindings, ...array_values($condition['bindings'] ?? []));
+            }
+        }
+
+        foreach ($this->orderBy as $order) {
+            if (isset($order['type']) && $order['type'] === 'RAW_ORDER_BY') {
+                array_push($bindings, ...array_values($order['bindings'] ?? []));
+            }
+        }
+
+        return $bindings;
+    }
+
+    /**
+     * Bind the values of a SELECT built by toSql()
      *
      * @param PDOStatement $stmt
-     * @param array $additionalBindings
      * @return void
      */
-    protected function bindAllValues(PDOStatement $stmt, array $additionalBindings = []): void
+    protected function bindAllValues(PDOStatement $stmt): void
+    {
+        $this->bindValuesInOrder($stmt, $this->getSelectBindings());
+    }
+
+    /**
+     * Bind the values of an UPDATE or DELETE, which has no GROUP BY or ORDER BY
+     *
+     * @param PDOStatement $stmt
+     * @param array $setBindings
+     * @return void
+     */
+    protected function bindWriteValues(PDOStatement $stmt, array $setBindings = []): void
+    {
+        [, $whereBindings] = $this->buildWhereClause();
+
+        $this->bindValuesInOrder($stmt, [...array_values($setBindings), ...$whereBindings]);
+    }
+
+    /**
+     * Bind values to consecutive positional placeholders
+     *
+     * @param PDOStatement $stmt
+     * @param array $bindings
+     * @return void
+     */
+    private function bindValuesInOrder(PDOStatement $stmt, array $bindings): void
     {
         $index = 1;
 
-        // Bind additional values first
-        // SET clause values for UPDATE
-        foreach ($additionalBindings as $value) {
-            $stmt->bindValue($index++, $value, $this->getPdoParamType($value));
-        }
-
-        // Bind ORDER BY raw bindings
-        foreach ($this->orderBy as $order) {
-            if (isset($order['type']) && $order['type'] === 'RAW_ORDER_BY' && !empty($order['bindings'])) {
-                foreach ($order['bindings'] as $value) {
-                    $stmt->bindValue($index++, $value, $this->getPdoParamType($value));
-                }
-            }
-        }
-
-        // Bind GROUP BY raw bindings
-        foreach ($this->conditions as $condition) {
-            if (isset($condition['type']) && $condition['type'] === 'RAW_GROUP_BY') {
-                foreach ($condition['bindings'] ?? [] as $value) {
-                    $stmt->bindValue($index++, $value, $this->getPdoParamType($value));
-                }
-            }
-        }
-
-        // Get WHERE clause bindings
-        [$whereSql, $whereBindings] = $this->buildWhereClause();
-
-        // Bind WHERE clause values
-        foreach ($whereBindings as $value) {
+        foreach ($bindings as $value) {
             $stmt->bindValue($index++, $value, $this->getPdoParamType($value));
         }
     }

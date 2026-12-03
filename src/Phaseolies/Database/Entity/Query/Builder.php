@@ -621,7 +621,7 @@ class Builder
 
         if (!empty($this->groupBy)) {
             $subQuery = clone $this;
-            $subQuery->fields = $this->groupBy;
+            $subQuery->fields = ['COUNT(*)'];
             $subSql = $subQuery->toSql();
 
             $countSql = "SELECT COUNT(*) as aggregate FROM ($subSql) as count_subquery";
@@ -1012,7 +1012,7 @@ class Builder
 
         try {
             $stmt = $this->pdo->prepare($sql);
-            $this->bindAllValues($stmt, array_values($attributes));
+            $this->bindWriteValues($stmt, $attributes);
             return $stmt->execute();
         } catch (PDOException $e) {
             throw new PDOException("Database error: " . $e->getMessage());
@@ -1036,7 +1036,7 @@ class Builder
 
         try {
             $stmt = $this->pdo->prepare($sql);
-            $this->bindAllValues($stmt);
+            $this->bindWriteValues($stmt);
             return $stmt->execute();
         } catch (PDOException $e) {
             throw new PDOException("Database error: " . $e->getMessage());

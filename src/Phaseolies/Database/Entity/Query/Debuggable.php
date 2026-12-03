@@ -81,45 +81,7 @@ trait Debuggable
      */
     protected function getBindings(): array
     {
-        $bindings = [];
-
-        foreach ($this->conditions as $condition) {
-            if (isset($condition['type'])) {
-                if (in_array($condition['type'], ['RAW_SELECT', 'RAW_GROUP_BY', 'RAW_WHERE'])) {
-                    if (!empty($condition['bindings'])) {
-                        $bindings = array_merge($bindings, $condition['bindings']);
-                    }
-                    continue;
-                }
-
-                if (in_array($condition['type'], ['EXISTS', 'NOT EXISTS'])) {
-                    continue;
-                }
-            }
-
-            if (isset($condition[2])) {
-                if (in_array($condition[2], ['IS NULL', 'IS NOT NULL'])) {
-                    continue;
-                }
-
-                if (in_array($condition[2], ['BETWEEN', 'NOT BETWEEN'])) {
-                    $bindings[] = $condition[3];
-                    $bindings[] = $condition[4];
-                    continue;
-                }
-
-                if (in_array($condition[2], ['IN', 'NOT IN'])) {
-                    $bindings = array_merge($bindings, $condition[3]);
-                    continue;
-                }
-            }
-
-            if (isset($condition[3])) {
-                $bindings[] = $condition[3];
-            }
-        }
-
-        return $bindings;
+        return $this->getSelectBindings();
     }
 
     /**
