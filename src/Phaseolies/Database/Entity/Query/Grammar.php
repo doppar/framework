@@ -262,6 +262,67 @@ trait Grammar
     }
 
     /**
+     * Replace the ? placeholders of a raw expression with quoted values
+     *
+     * @param string $expression
+     * @param array $bindings
+     * @return string
+     * @throws \InvalidArgumentException
+     */
+    protected function interpolateRawBindings(string $expression, array $bindings): string
+    {
+        if (empty($bindings)) {
+            return $expression;
+        }
+
+        $bindings = array_values($bindings);
+        $escape = $this->getDriver() === 'mysql' ? '\\\\.|' : '';
+        $quoted = fn(string $quote) => "{$quote}(?:{$escape}{$quote}{$quote}|[^{$quote}" . ($escape === '' ? '' : '\\\\') . "])*{$quote}";
+        $pattern = '/' . $quoted("'") . '|' . $quoted('"') . '|`(?:``|[^`])*`|\?\?|\?/s';
+        $position = 0;
+
+        $sql = preg_replace_callback($pattern, function (array $match) use ($bindings, &$position): string {
+            if ($match[0] !== '?') {
+                return $match[0];
+            }
+
+            if (!array_key_exists($position, $bindings)) {
+                throw new \InvalidArgumentException('The raw expression has more placeholders than bindings.');
+            }
+
+            return $this->quoteRawValue($bindings[$position++]);
+        }, $expression);
+
+        if ($position !== count($bindings)) {
+            throw new \InvalidArgumentException('The raw expression has fewer placeholders than bindings.');
+        }
+
+        return $sql;
+    }
+
+    /**
+     * Render a value as an SQL literal
+     *
+     * @param mixed $value
+     * @return string
+     * @throws \InvalidArgumentException
+     */
+    private function quoteRawValue(mixed $value): string
+    {
+        return match (true) {
+            $value === null => 'NULL',
+            is_bool($value) => $value ? 'TRUE' : 'FALSE',
+            is_int($value) => (string) $value,
+            is_float($value) && is_finite($value) => (string) $value,
+            $value instanceof \DateTimeInterface => $this->pdo->quote($value->format('Y-m-d H:i:s')),
+            is_string($value), $value instanceof \Stringable => $this->pdo->quote((string) $value),
+            default => throw new \InvalidArgumentException(
+                'Cannot bind a value of type ' . get_debug_type($value) . ' into a raw expression.'
+            ),
+        };
+    }
+
+    /**
      * Get the current driver
      *
      * @return string
