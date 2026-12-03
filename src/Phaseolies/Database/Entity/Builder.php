@@ -792,27 +792,29 @@ class Builder
         $pivotTable = $model->getLastPivotTable();
         $foreignKey = $model->getLastForeignKey();
         $relatedKey = $model->getLastRelatedKey();
-        $localKey = $model->getLastLocalKey();
         $relatedTable = (new $relatedModel())->getTable();
         $relatedPrimaryKey = (new $relatedModel())->getKeyName();
 
         $quote = fn($identifier) => $this->quoteIdentifier($identifier);
 
-        $relatedQuery = $this->buildRelatedSubqueryScope($relatedModel, $callback);
-        $softDeleteConstraint = $relatedQuery->compileSoftDeleteConstraint($relatedTable);
+        $usedNames = [$this->tableReference()];
+        [$pivotSql, $pivot] = $this->subqueryTable($pivotTable, $usedNames);
+        [$relatedSql, $related] = $this->subqueryTable($relatedTable, $usedNames);
 
-        // Build subquery with JOIN to access related model columns
-        $subquery = "SELECT 1 FROM {$quote($pivotTable)}";
+        $relatedQuery = $this->buildRelatedSubqueryScope($relatedModel, $callback);
+        $softDeleteConstraint = $relatedQuery->compileSoftDeleteConstraint($related);
+
+        $subquery = "SELECT 1 FROM {$pivotSql}";
 
         // Join the related table when its columns are needed
         if ($callback || $softDeleteConstraint !== null) {
-            $subquery .= " INNER JOIN {$quote($relatedTable)} ON {$quote($pivotTable)}.{$quote($relatedKey)} = {$quote($relatedTable)}.{$quote($relatedPrimaryKey)}";
+            $subquery .= " INNER JOIN {$relatedSql} ON {$quote($pivot)}.{$quote($relatedKey)} = {$quote($related)}.{$quote($relatedPrimaryKey)}";
         }
 
-        $subquery .= " WHERE {$quote($pivotTable)}.{$quote($foreignKey)} = {$quote($this->table)}.{$quote($localKey)}";
+        $subquery .= " WHERE {$quote($pivot)}.{$quote($foreignKey)} = {$quote($this->tableReference())}.{$quote($model->getKeyName())}";
 
         if ($callback) {
-            $subquery .= $this->compileCallbackConditions($relatedQuery, $relatedTable, $bindings);
+            $subquery .= $this->compileCallbackConditions($relatedQuery, $relatedTable, $bindings, $related);
         }
 
         if ($softDeleteConstraint !== null) {
@@ -839,20 +841,51 @@ class Builder
 
         $quote = fn($identifier) => $this->quoteIdentifier($identifier);
 
+        $usedNames = [$this->tableReference()];
+        [$relatedSql, $related] = $this->subqueryTable($relatedTable, $usedNames);
+
         $relatedQuery = $this->buildRelatedSubqueryScope($relatedModel, $callback);
 
-        $subquery = "SELECT 1 FROM {$quote($relatedTable)}
-            WHERE {$quote($relatedTable)}.{$quote($foreignKey)} = {$quote($this->table)}.{$quote($localKey)}";
+        $subquery = "SELECT 1 FROM {$relatedSql}"
+            . " WHERE {$quote($related)}.{$quote($foreignKey)} = {$quote($this->tableReference())}.{$quote($localKey)}";
 
         if ($callback) {
-            $subquery .= $this->compileCallbackConditions($relatedQuery, $relatedTable, $bindings);
+            $subquery .= $this->compileCallbackConditions($relatedQuery, $relatedTable, $bindings, $related);
         }
 
-        if (($softDeleteConstraint = $relatedQuery->compileSoftDeleteConstraint($relatedTable)) !== null) {
+        if (($softDeleteConstraint = $relatedQuery->compileSoftDeleteConstraint($related)) !== null) {
             $subquery .= " AND {$softDeleteConstraint}";
         }
 
         return $subquery;
+    }
+
+    /**
+     * Name a table for a hand-built subquery, aliasing it when the outer
+     * query or an earlier join already uses that name.
+     *
+     * @param string $table
+     * @param array<int, string> $usedNames
+     * @return array{0: string, 1: string} [FROM/JOIN fragment, name to reference it by]
+     */
+    private function subqueryTable(string $table, array &$usedNames): array
+    {
+        if (!in_array($table, $usedNames, true)) {
+            $usedNames[] = $table;
+
+            return [$this->quoteIdentifier($table), $table];
+        }
+
+        $suffix = 1;
+
+        do {
+            $alias = "{$table}_sub{$suffix}";
+            $suffix++;
+        } while (in_array($alias, $usedNames, true));
+
+        $usedNames[] = $alias;
+
+        return ["{$this->quoteIdentifier($table)} AS {$this->quoteIdentifier($alias)}", $alias];
     }
 
     /**
@@ -881,11 +914,12 @@ class Builder
      * @param self $relatedQuery
      * @param string $relatedTable
      * @param array $bindings
+     * @param string|null $reference
      * @return string
      */
-    private function compileCallbackConditions(self $relatedQuery, string $relatedTable, array &$bindings): string
+    private function compileCallbackConditions(self $relatedQuery, string $relatedTable, array &$bindings, ?string $reference = null): string
     {
-        $this->qualifyConditionColumns($relatedQuery, $relatedTable);
+        $this->qualifyConditionColumns($relatedQuery, $relatedTable, $reference ?? $relatedTable);
 
         [$whereSql, $whereBindings] = $relatedQuery->buildConditionWhereClause();
 
@@ -899,25 +933,27 @@ class Builder
     }
 
     /**
-     * Qualify the plain column names of a query's conditions, including
-     * those of nested groups, with the given table.
+     * Qualify the column names of a query's conditions, including those of
+     * nested groups, with the name the subquery refers to the table by
      *
      * @param self $query
      * @param string $table
+     * @param string $reference
      * @return void
      */
-    private function qualifyConditionColumns(self $query, string $table): void
+    private function qualifyConditionColumns(self $query, string $table, string $reference): void
     {
         foreach ($query->conditions as &$condition) {
             $type = $condition['type'] ?? null;
 
             if ($type === 'NESTED') {
-                $this->qualifyConditionColumns($condition['query'], $table);
+                $this->qualifyConditionColumns($condition['query'], $table, $reference);
             } elseif ($type === null && is_string($condition[1] ?? null)) {
                 if (preg_match('/^[A-Za-z_]\w*$/', $condition[1])) {
-                    $condition[1] = $this->quoteIdentifier("{$table}.{$condition[1]}");
-                } elseif (preg_match('/^[A-Za-z_]\w*\.[A-Za-z_]\w*$/', $condition[1])) {
-                    $condition[1] = $this->quoteIdentifier($condition[1]);
+                    $condition[1] = $this->quoteIdentifier("{$reference}.{$condition[1]}");
+                } elseif (preg_match('/^([A-Za-z_]\w*)\.([A-Za-z_]\w*)$/', $condition[1], $parts)) {
+                    $qualifier = $parts[1] === $table ? $reference : $parts[1];
+                    $condition[1] = $this->quoteIdentifier("{$qualifier}.{$parts[2]}");
                 }
             }
         }
