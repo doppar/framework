@@ -382,12 +382,10 @@ trait InteractsWithFrontendScaffoldState
     protected function parsesAsPhp(string $contents): bool
     {
         try {
-            token_get_all($contents, TOKEN_PARSE);
+            return token_get_all($contents, TOKEN_PARSE) !== [];
         } catch (\ParseError) {
             return false;
         }
-
-        return true;
     }
 
     /**
