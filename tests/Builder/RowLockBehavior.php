@@ -20,9 +20,6 @@ class RowLockDriverAccount extends Model
  * hold() and freeze() against a real server, checked from a second
  * connection. Shared by the MySQL and PostgreSQL suites.
  *
- * The second connection probes a row with NOWAIT, so a held lock fails the
- * probe at once instead of waiting for a timeout.
- *
  * Every object this creates is prefixed `dpr_lock_`, so pointing the opt-in
  * driver suites at a database that holds other data never touches it.
  */
@@ -72,16 +69,33 @@ abstract class RowLockDriverTestCase extends ModelQueryDriverTestCase
 
     /**
      * Whether a second connection is refused the given lock on the row.
+     *
+     * PostgreSQL probes with NOWAIT. MySQL 5.7 has no NOWAIT, so the probe
+     * waits out the shortest lock wait timeout instead. Any error other than
+     * a lock failure is rethrown, so a broken probe never reads as a lock.
      */
     private function isLocked(PDO $other, int $id, string $mode = 'UPDATE'): bool
     {
+        $isPgsql = static::driverName() === 'pgsql';
+
+        $clause = match (true) {
+            $mode === 'UPDATE' => 'FOR UPDATE',
+            $isPgsql => 'FOR SHARE',
+            default => 'LOCK IN SHARE MODE',
+        };
+
         $sql = sprintf(
-            'SELECT %s FROM %s WHERE %s = ? FOR %s NOWAIT',
+            'SELECT %s FROM %s WHERE %s = ? %s%s',
             $this->quoteIdentifier('id'),
             $this->quoteIdentifier(self::ACCOUNTS),
             $this->quoteIdentifier('id'),
-            $mode
+            $clause,
+            $isPgsql ? ' NOWAIT' : ''
         );
+
+        if (!$isPgsql) {
+            $other->exec('SET SESSION innodb_lock_wait_timeout = 1');
+        }
 
         $other->beginTransaction();
 
@@ -91,7 +105,15 @@ abstract class RowLockDriverTestCase extends ModelQueryDriverTestCase
             $statement->fetchAll();
 
             return false;
-        } catch (PDOException) {
+        } catch (PDOException $e) {
+            $lockFailed = $isPgsql
+                ? $e->getCode() === '55P03'
+                : in_array((int) ($e->errorInfo[1] ?? 0), [1205, 3572], true);
+
+            if (!$lockFailed) {
+                throw $e;
+            }
+
             return true;
         } finally {
             $other->rollBack();
@@ -143,7 +165,7 @@ abstract class RowLockDriverTestCase extends ModelQueryDriverTestCase
         $other = $this->createDriverPdo();
 
         $this->inTransaction(function () use ($other) {
-            $accounts = RowLockDriverAccount::query()->where('id', '<', 3)->freeze()->get();
+            $accounts = RowLockDriverAccount::query()->whereIn('id', [1, 2])->freeze()->get();
 
             $this->assertCount(2, $accounts);
             $this->assertFalse($this->isLocked($other, 1, 'SHARE'));
