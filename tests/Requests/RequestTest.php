@@ -665,6 +665,23 @@ class RequestTest extends TestCase
         $this->assertEquals('   ', $request->input('whitespace'));
     }
 
+    public function testNullifyBlanksHandlesNestedValuesAndEmptyArrays()
+    {
+        $request = new Request();
+        $request->merge(['tags' => [], 'profile' => ['bio' => ' ', 'links' => [], 'age' => 0]]);
+        $request->nullifyBlanks();
+
+        $this->assertSame([], $request->input('tags'));
+        $this->assertSame(['bio' => null, 'links' => [], 'age' => 0], $request->input('profile'));
+
+        $request = new Request();
+        $request->merge(['tags' => [], 'profile' => ['links' => [], 'name' => 'Doppar']]);
+        $request->nullifyBlanks(includeArrays: true);
+
+        $this->assertNull($request->input('tags'));
+        $this->assertSame(['links' => null, 'name' => 'Doppar'], $request->input('profile'));
+    }
+
     public function testTapInput()
     {
         $testValue = '';

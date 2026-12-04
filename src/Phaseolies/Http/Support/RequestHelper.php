@@ -245,18 +245,19 @@ trait RequestHelper
      */
     public function nullifyBlanks(bool $includeStrings = true, bool $includeArrays = false, bool $includeWhitespace = true): static
     {
-        $data = $this->all();
-
-        array_walk_recursive($data, function (&$value) use ($includeStrings, $includeArrays, $includeWhitespace) {
-            if (($includeStrings && $value === '') ||
-                ($includeWhitespace && is_string($value) && trim($value) === '') ||
-                ($includeArrays && is_array($value) && empty($value))
-            ) {
-                $value = null;
+        $nullify = function (mixed $value) use (&$nullify, $includeStrings, $includeArrays, $includeWhitespace): mixed {
+            if (is_array($value)) {
+                return $includeArrays && $value === [] ? null : array_map($nullify, $value);
             }
-        });
 
-        $this->request->replace($data);
+            if (($includeStrings && $value === '') || ($includeWhitespace && is_string($value) && trim($value) === '')) {
+                return null;
+            }
+
+            return $value;
+        };
+
+        $this->request->replace($nullify($this->all()));
 
         return $this;
     }

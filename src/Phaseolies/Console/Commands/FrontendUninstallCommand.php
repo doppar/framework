@@ -58,8 +58,20 @@ class FrontendUninstallCommand extends Command
                 return Command::SUCCESS;
             }
 
-            $this->restoreFrontendScaffoldState($state, $removeNodeModules);
+            $kept = $this->restoreFrontendScaffoldState($state, $removeNodeModules);
             $this->forgetFrontendScaffoldState();
+
+            foreach ($kept as $path => $backup) {
+                $this->displayWarning("Kept {$path} because it changed after frontend:install. The original is saved in {$backup}.");
+            }
+
+            $packages = $state['composer'] ?? [];
+
+            if ($packages !== [] && $kept !== []) {
+                $this->displayWarning('Kept ' . implode(', ', $packages) . ' because the kept files may still use it. Run composer remove ' . implode(' ', $packages) . ' once they no longer do.');
+            } elseif ($packages !== [] && !$this->runComposer(['remove', ...$packages])) {
+                $this->displayWarning('Could not remove ' . implode(', ', $packages) . '. Remove them with composer remove.');
+            }
 
             $this->displaySuccess('Frontend scaffolding has been removed and previous files were restored.');
 

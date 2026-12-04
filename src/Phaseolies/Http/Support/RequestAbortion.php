@@ -22,7 +22,7 @@ class RequestAbortion implements RequestAbortionInterface
     public function abort(int $code, string $message = '', array $headers = []): void
     {
         $request = request();
-        $shouldJsonResponse = $request->isAjax() || $request->isApiRequest();
+        $shouldJsonResponse = $request->prefersJsonResponse();
         $httpException = HttpException::fromStatusCode($code, $message, null, $headers);
 
         if (!$shouldJsonResponse && ($viewPath = Response::resolveErrorView($code)) !== null) {

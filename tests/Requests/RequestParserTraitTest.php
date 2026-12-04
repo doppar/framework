@@ -429,6 +429,50 @@ class RequestParserTraitTest extends TestCase
         $this->assertFalse($this->request->isAjax());
     }
 
+    public function testIsInertiaReturnsTrueForInertiaRequest()
+    {
+        $this->request = $this->setServerVars([
+            'HTTP_X_INERTIA' => 'true'
+        ]);
+
+        $this->assertTrue($this->request->isInertia());
+    }
+
+    public function testIsInertiaReturnsFalseForRegularRequest()
+    {
+        $this->request = $this->setServerVars([
+            'HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest'
+        ]);
+
+        $this->assertFalse($this->request->isInertia());
+    }
+
+    public function testPrefersJsonResponseForAjaxRequest()
+    {
+        $this->request = $this->setServerVars([
+            'HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest'
+        ]);
+
+        $this->assertTrue($this->request->prefersJsonResponse());
+    }
+
+    public function testInertiaRequestDoesNotPreferJsonResponse()
+    {
+        $this->request = $this->setServerVars([
+            'HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest',
+            'HTTP_X_INERTIA' => 'true'
+        ]);
+
+        $this->assertFalse($this->request->prefersJsonResponse());
+    }
+
+    public function testRegularRequestDoesNotPreferJsonResponse()
+    {
+        $this->request = $this->setServerVars();
+
+        $this->assertFalse($this->request->prefersJsonResponse());
+    }
+
     public function testIsPjaxReturnsTrueForPjaxRequest()
     {
         $this->request = $this->setServerVars([

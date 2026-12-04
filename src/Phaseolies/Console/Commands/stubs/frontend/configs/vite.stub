@@ -39,7 +39,8 @@ function dopparHotFile() {
     };
 }
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
+    base: command === 'build' ? './' : '/',
     plugins: [
 {{ pluginArray }}
     ],
@@ -64,4 +65,4 @@ export default defineConfig({
             input: ['{{ entry }}'],
         },
     },
-});
+}));

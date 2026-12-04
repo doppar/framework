@@ -81,7 +81,7 @@ class CsrfTokenMiddleware implements Middleware
             }
         }
 
-        $token = $request->input('_token') ?: $request->header('X-CSRF-TOKEN');
+        $token = $this->getTokenFromRequest($request);
 
         // Read the stored token instead of token(), which would create one:
         // a request that arrives without a session must fail, not start one.
@@ -172,21 +172,13 @@ class CsrfTokenMiddleware implements Middleware
      * Get the CSRF token from the request.
      *
      * @param \Phaseolies\Http\Request $request
-     * @return string|null
+     * @return mixed
      */
-    protected function getTokenFromRequest($request): ?string
+    protected function getTokenFromRequest($request): mixed
     {
-        $token = $request->input('_token') ?: $request->headers->get('X-CSRF-TOKEN');
-
-        if (! $token && $header = $request->headers->get('X-CSRF-TOKEN')) {
-            try {
-                $token = $header;
-            } catch (\Exception) {
-                $token = '';
-            }
-        }
-
-        return $token;
+        return $request->input('_token')
+            ?: $request->headers->get('X-CSRF-TOKEN')
+            ?: $request->headers->get('X-XSRF-TOKEN');
     }
 
     /**

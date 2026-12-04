@@ -1,5 +1,5 @@
 <script>
-    const runtime = window.__DOPPAR_FRONTEND__ ?? {};
+    {{ runtimeSetup }}
 </script>
 
 <div class="doppar-welcome">

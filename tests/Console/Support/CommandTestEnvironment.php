@@ -209,6 +209,13 @@ namespace Tests\Unit\Console\Support {
 
         protected function newLine($count = 1): void {}
 
+        public array $fakeConfirmAnswers = [];
+
+        protected function confirm(string $question, bool $default = true): bool
+        {
+            return $this->fakeConfirmAnswers[$question] ?? $default;
+        }
+
         protected function displaySuccess(string $message): void
         {
             $this->capturedSuccesses[] = $message;
@@ -306,6 +313,17 @@ namespace Phaseolies\Console\Commands {
         }
     }
 
+    if (!function_exists(__NAMESPACE__ . '\client_path')) {
+        function client_path(string $path = ''): string
+        {
+            if (!CommandTestEnvironment::$active) {
+                return \client_path($path);
+            }
+
+            return CommandTestEnvironment::path('templates/client/' . ltrim($path, '/'));
+        }
+    }
+
     if (!function_exists(__NAMESPACE__ . '\config')) {
         function config(?string $key = null, mixed $default = null): mixed
         {
@@ -363,6 +381,46 @@ namespace Phaseolies\Console\Commands {
         function error(string $message): void
         {
             CommandTestEnvironment::recordError($message);
+        }
+    }
+}
+
+namespace Phaseolies\Console\Support {
+
+    use Tests\Unit\Console\Support\CommandTestEnvironment;
+
+    if (!function_exists(__NAMESPACE__ . '\base_path')) {
+        function base_path(string $path = ''): string
+        {
+            return CommandTestEnvironment::$active ? CommandTestEnvironment::path($path) : \base_path($path);
+        }
+    }
+
+    if (!function_exists(__NAMESPACE__ . '\storage_path')) {
+        function storage_path(string $path = ''): string
+        {
+            return CommandTestEnvironment::$active ? CommandTestEnvironment::path('storage/' . ltrim($path, '/')) : \storage_path($path);
+        }
+    }
+
+    if (!function_exists(__NAMESPACE__ . '\template_path')) {
+        function template_path(string $path = ''): string
+        {
+            return CommandTestEnvironment::$active ? CommandTestEnvironment::path('templates/' . ltrim($path, '/')) : \template_path($path);
+        }
+    }
+
+    if (!function_exists(__NAMESPACE__ . '\public_path')) {
+        function public_path(string $path = ''): string
+        {
+            return CommandTestEnvironment::$active ? CommandTestEnvironment::path('public/' . ltrim($path, '/')) : \public_path($path);
+        }
+    }
+
+    if (!function_exists(__NAMESPACE__ . '\client_path')) {
+        function client_path(string $path = ''): string
+        {
+            return CommandTestEnvironment::$active ? CommandTestEnvironment::path('templates/client/' . ltrim($path, '/')) : \client_path($path);
         }
     }
 }
