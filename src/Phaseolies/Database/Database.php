@@ -532,12 +532,8 @@ class Database
             $stmt = $this->getPdo()->prepare($sql);
             $stmt->setFetchMode(PDO::FETCH_ASSOC);
             $stmt->execute($params);
-            $results = $stmt->fetchAll();
 
-            return new \Phaseolies\Support\Collection(
-                'array',
-                count($results) > 1 ? $results : $results[0] ?? []
-            );
+            return new \Phaseolies\Support\Collection('array', $stmt->fetchAll());
         } catch (PDOException $e) {
             throw new PDOException("Database error: " . $e->getMessage());
         }
