@@ -17,6 +17,7 @@ use Phaseolies\Database\Entity\Query\{
     InteractsWithNestedRelations,
     InteractsWithConditionBinding,
     InteractsWithCursorPagination,
+    InteractsWithRowLocks,
     InteractsWithSoftDeleteScope
 };
 use Phaseolies\Support\Contracts\Encryptable;
@@ -40,6 +41,7 @@ class Builder
         InteractsWithConditionBinding::buildWhereClause as protected buildConditionWhereClause;
     }
     use InteractsWithCursorPagination;
+    use InteractsWithRowLocks;
 
     /**
      * Holds the PDO instance for database connectivity.
@@ -665,7 +667,7 @@ class Builder
             $sql .= ' OFFSET ' . $this->offset;
         }
 
-        return $sql;
+        return $sql . $this->compileLock();
     }
 
     /**
@@ -2513,9 +2515,12 @@ class Builder
             $perPage = 15;
         }
 
+        $countQuery = clone $query;
+        $countQuery->lock = null;
+
         return $this->buildPagination(
             $perPage,
-            $query->count(),
+            $countQuery->count(),
             fn(int $offset) => $query->limit($perPage)->offset($offset)->get()->all()
         );
     }
@@ -3637,6 +3642,7 @@ class Builder
         $this->groupBy = [];
         $this->limit = null;
         $this->offset = null;
+        $this->lock = null;
         $this->joins = [];
         $this->eagerLoad = [];
         $this->trashed = 'exclude';

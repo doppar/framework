@@ -14,6 +14,7 @@ class Builder
     use InteractsWithBuilderAggregateFucntion;
     use InteractsWithConditionBinding;
     use InteractsWithCursorPagination;
+    use InteractsWithRowLocks;
 
     /**
      * Holds the PDO instance for database connectivity.
@@ -329,7 +330,7 @@ class Builder
             $sql .= ' OFFSET ' . $this->offset;
         }
 
-        return $sql;
+        return $sql . $this->compileLock();
     }
 
     /**
@@ -777,6 +778,7 @@ class Builder
         }
 
         $countQuery = clone $this;
+        $countQuery->lock = null;
 
         return $this->buildPagination(
             $perPage,
@@ -1411,6 +1413,7 @@ class Builder
         $this->groupBy = [];
         $this->limit = null;
         $this->offset = null;
+        $this->lock = null;
         $this->joins = [];
 
         return $this;

@@ -66,7 +66,7 @@ abstract class ModelQueryDriverTestCase extends TestCase
         $container = new MockContainer();
         Container::setInstance($container);
         $container->bind('request', fn() => new Request());
-        $container->bind('url', fn() => UrlGenerator::class);
+        $container->bind('url', fn() => new UrlGenerator());
         $container->bind('db', fn() => new Database('default'));
     }
 
