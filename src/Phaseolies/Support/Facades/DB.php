@@ -15,7 +15,7 @@ use Phaseolies\Support\Collection;
  * @method static void commit()
  * @method static void rollBack()
  * @method static mixed transaction(\Closure $callback, int $attempts = 1)
- * @method static int transactionLevel()
+ * @method static int transactionLevel(?string $connection = null)
  * @method static array getTableColumns(?string $table = null)
  * @method static int dropAllTables()
  * @method static Builder table(string $table)

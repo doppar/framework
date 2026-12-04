@@ -164,46 +164,46 @@ abstract class DatabaseIdentifierDriverTestCase extends ModelQueryDriverTestCase
 
     public function testViewReturnsAllRows(): void
     {
-        $this->assertCount(3, Database::view(self::VIEW));
+        $this->assertCount(3, (new Database())->view(self::VIEW));
     }
 
     public function testViewReturnsAssociativeRows(): void
     {
         $this->assertEquals(
             ['id' => 1, 'name' => 'alice', 'order' => 'a'],
-            Database::view(self::VIEW, ['id' => 1])[0]
+            (new Database())->view(self::VIEW, ['id' => 1])[0]
         );
     }
 
     public function testViewFiltersAndCombinesConditionsWithAnd(): void
     {
-        $this->assertCount(1, Database::view(self::VIEW, ['name' => 'alice']));
-        $this->assertCount(2, Database::view(self::VIEW, ['order' => 'a']));
-        $this->assertCount(1, Database::view(self::VIEW, ['order' => 'a', 'name' => 'carol']));
-        $this->assertSame([], Database::view(self::VIEW, ['order' => 'b', 'name' => 'carol']));
+        $this->assertCount(1, (new Database())->view(self::VIEW, ['name' => 'alice']));
+        $this->assertCount(2, (new Database())->view(self::VIEW, ['order' => 'a']));
+        $this->assertCount(1, (new Database())->view(self::VIEW, ['order' => 'a', 'name' => 'carol']));
+        $this->assertSame([], (new Database())->view(self::VIEW, ['order' => 'b', 'name' => 'carol']));
     }
 
     public function testViewQuotesReservedWordColumn(): void
     {
         // `order` is a reserved word on every supported server; this only
         // works because the column identifier is quoted.
-        $this->assertCount(2, Database::view(self::VIEW, ['order' => 'a']));
+        $this->assertCount(2, (new Database())->view(self::VIEW, ['order' => 'a']));
     }
 
     public function testViewAcceptsSchemaQualifiedName(): void
     {
-        $this->assertCount(3, Database::view($this->currentSchema() . '.' . self::VIEW));
+        $this->assertCount(3, (new Database())->view($this->currentSchema() . '.' . self::VIEW));
     }
 
     public function testViewReturnsEmptyArrayWhenNothingMatches(): void
     {
-        $this->assertSame([], Database::view(self::VIEW, ['name' => 'nobody']));
+        $this->assertSame([], (new Database())->view(self::VIEW, ['name' => 'nobody']));
     }
 
     #[DataProvider('injectionValues')]
     public function testViewTreatsValuesAsDataNotSql(string $value): void
     {
-        $this->assertSame([], Database::view(self::VIEW, ['name' => $value]));
+        $this->assertSame([], (new Database())->view(self::VIEW, ['name' => $value]));
         $this->assertSame(3, $this->rowCount(self::USERS));
         $this->assertSame(0, $this->rowCount(self::AUDIT));
     }
@@ -212,21 +212,21 @@ abstract class DatabaseIdentifierDriverTestCase extends ModelQueryDriverTestCase
     public function testViewRejectsMaliciousViewName(string $name): void
     {
         $this->expectException(\InvalidArgumentException::class);
-        Database::view($name);
+        (new Database())->view($name);
     }
 
     #[DataProvider('maliciousNames')]
     public function testViewRejectsMaliciousColumnName(string $column): void
     {
         $this->expectException(\InvalidArgumentException::class);
-        Database::view(self::VIEW, [$column => 'x']);
+        (new Database())->view(self::VIEW, [$column => 'x']);
     }
 
     public function testViewRejectsQualifiedColumnAndIntegerKey(): void
     {
         foreach ([[self::VIEW . '.name' => 'alice'], ['alice']] as $where) {
             try {
-                Database::view(self::VIEW, $where);
+                (new Database())->view(self::VIEW, $where);
                 $this->fail('Expected InvalidArgumentException for ' . json_encode($where));
             } catch (\InvalidArgumentException) {
                 $this->addToAssertionCount(1);
@@ -237,7 +237,7 @@ abstract class DatabaseIdentifierDriverTestCase extends ModelQueryDriverTestCase
     public function testRejectedNamesLeaveTheDatabaseUntouched(): void
     {
         foreach (self::maliciousNames() as [$name]) {
-            foreach ([fn() => Database::view($name), fn() => Database::view(self::VIEW, [$name => 'x'])] as $call) {
+            foreach ([fn() => (new Database())->view($name), fn() => (new Database())->view(self::VIEW, [$name => 'x'])] as $call) {
                 try {
                     $call();
                 } catch (\InvalidArgumentException) {
@@ -247,7 +247,7 @@ abstract class DatabaseIdentifierDriverTestCase extends ModelQueryDriverTestCase
 
         $this->assertSame(3, $this->rowCount(self::USERS));
         $this->assertSame(0, $this->rowCount(self::AUDIT));
-        $this->assertCount(3, Database::view(self::VIEW));
+        $this->assertCount(3, (new Database())->view(self::VIEW));
     }
 
     // -- Database::getTableColumns() -----------------------------------------

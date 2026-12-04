@@ -92,20 +92,20 @@ final class DatabaseIdentifierSafetyTest extends TestCase
 
     public function testViewReturnsAllRows(): void
     {
-        $this->assertCount(3, Database::view('user_view'));
+        $this->assertCount(3, (new Database())->view('user_view'));
     }
 
     public function testViewReturnsAssociativeRows(): void
     {
         $this->assertSame(
             ['id' => 1, 'name' => 'alice', 'order' => 'a'],
-            Database::view('user_view', ['id' => 1])[0]
+            (new Database())->view('user_view', ['id' => 1])[0]
         );
     }
 
     public function testViewFiltersBySingleColumn(): void
     {
-        $rows = Database::view('user_view', ['name' => 'alice']);
+        $rows = (new Database())->view('user_view', ['name' => 'alice']);
 
         $this->assertCount(1, $rows);
         $this->assertSame('alice', $rows[0]['name']);
@@ -113,37 +113,37 @@ final class DatabaseIdentifierSafetyTest extends TestCase
 
     public function testViewCombinesMultipleConditionsWithAnd(): void
     {
-        $this->assertCount(2, Database::view('user_view', ['order' => 'a']));
-        $this->assertCount(1, Database::view('user_view', ['order' => 'a', 'name' => 'carol']));
-        $this->assertSame([], Database::view('user_view', ['order' => 'b', 'name' => 'carol']));
+        $this->assertCount(2, (new Database())->view('user_view', ['order' => 'a']));
+        $this->assertCount(1, (new Database())->view('user_view', ['order' => 'a', 'name' => 'carol']));
+        $this->assertSame([], (new Database())->view('user_view', ['order' => 'b', 'name' => 'carol']));
     }
 
     public function testViewWorksWithReservedWordColumnBecauseItIsQuoted(): void
     {
-        $this->assertCount(2, Database::view('user_view', ['order' => 'a']));
+        $this->assertCount(2, (new Database())->view('user_view', ['order' => 'a']));
     }
 
     public function testViewAcceptsUnderscoreAndDigitNames(): void
     {
         $this->pdo->exec("CREATE VIEW _v2 AS SELECT 'x' AS _c1");
 
-        $this->assertSame([['_c1' => 'x']], Database::view('_v2', ['_c1' => 'x']));
+        $this->assertSame([['_c1' => 'x']], (new Database())->view('_v2', ['_c1' => 'x']));
     }
 
     public function testViewAcceptsSchemaQualifiedViewName(): void
     {
-        $this->assertCount(3, Database::view('main.user_view'));
+        $this->assertCount(3, (new Database())->view('main.user_view'));
     }
 
     public function testViewReturnsEmptyArrayWhenNothingMatches(): void
     {
-        $this->assertSame([], Database::view('user_view', ['name' => 'nobody']));
+        $this->assertSame([], (new Database())->view('user_view', ['name' => 'nobody']));
     }
 
     public function testViewSupportsNullAndNumericValues(): void
     {
-        $this->assertSame([], Database::view('user_view', ['name' => null]));
-        $this->assertCount(1, Database::view('user_view', ['id' => 2]));
+        $this->assertSame([], (new Database())->view('user_view', ['name' => null]));
+        $this->assertCount(1, (new Database())->view('user_view', ['id' => 2]));
     }
 
     public function testViewPassesCallerSuppliedParamsThroughWithGeneratedOnes(): void
@@ -151,7 +151,7 @@ final class DatabaseIdentifierSafetyTest extends TestCase
         $recorder = $this->recordingPdo('mysql');
         $this->useConnection($recorder->pdo);
 
-        Database::view('v', ['a' => 1], [':extra' => 'e']);
+        (new Database())->view('v', ['a' => 1], [':extra' => 'e']);
 
         $this->assertSame([[':extra' => 'e', ':a' => 1]], $recorder->params);
     }
@@ -161,7 +161,7 @@ final class DatabaseIdentifierSafetyTest extends TestCase
     #[DataProvider('injectionValues')]
     public function testViewTreatsValuesAsDataNotSql(string $value): void
     {
-        $this->assertSame([], Database::view('user_view', ['name' => $value]));
+        $this->assertSame([], (new Database())->view('user_view', ['name' => $value]));
         $this->assertSame(3, $this->tableCount('users'));
         $this->assertSame(0, $this->tableCount('audit'));
     }
@@ -187,50 +187,50 @@ final class DatabaseIdentifierSafetyTest extends TestCase
     public function testViewRejectsMaliciousViewName(string $name): void
     {
         $this->expectException(\InvalidArgumentException::class);
-        Database::view($name);
+        (new Database())->view($name);
     }
 
     #[DataProvider('maliciousNames')]
     public function testViewRejectsMaliciousColumnName(string $column): void
     {
         $this->expectException(\InvalidArgumentException::class);
-        Database::view('user_view', [$column => 'x']);
+        (new Database())->view('user_view', [$column => 'x']);
     }
 
     public function testViewRejectsQualifiedColumnName(): void
     {
         $this->expectException(\InvalidArgumentException::class);
-        Database::view('user_view', ['user_view.name' => 'alice']);
+        (new Database())->view('user_view', ['user_view.name' => 'alice']);
     }
 
     public function testViewRejectsIntegerKeyedWhere(): void
     {
         $this->expectException(\InvalidArgumentException::class);
-        Database::view('user_view', ['alice']);
+        (new Database())->view('user_view', ['alice']);
     }
 
     public function testViewRejectsAnyBadColumnEvenAfterGoodOnes(): void
     {
         $this->expectException(\InvalidArgumentException::class);
-        Database::view('user_view', ['name' => 'alice', '1=1; DROP TABLE audit;--' => 1]);
+        (new Database())->view('user_view', ['name' => 'alice', '1=1; DROP TABLE audit;--' => 1]);
     }
 
     public function testViewDoesNotExecuteAnythingWhenRejected(): void
     {
         foreach (self::maliciousNames() as [$name]) {
             try {
-                Database::view('user_view', [$name => 'x']);
+                (new Database())->view('user_view', [$name => 'x']);
             } catch (\InvalidArgumentException) {
             }
             try {
-                Database::view($name);
+                (new Database())->view($name);
             } catch (\InvalidArgumentException) {
             }
         }
 
         $this->assertSame(3, $this->tableCount('users'));
         $this->assertSame(0, $this->tableCount('audit'));
-        $this->assertCount(3, Database::view('user_view'));
+        $this->assertCount(3, (new Database())->view('user_view'));
     }
 
     public function testViewRejectsBeforeTouchingTheConnection(): void
@@ -240,7 +240,7 @@ final class DatabaseIdentifierSafetyTest extends TestCase
         // No connection is configured; a rejected name must fail on validation
         // (InvalidArgumentException), not on connecting (RuntimeException).
         $this->expectException(\InvalidArgumentException::class);
-        Database::view('users; DROP TABLE users');
+        (new Database())->view('users; DROP TABLE users');
     }
 
     // -- Database::view(): SQL shape per driver ------------------------------
@@ -263,8 +263,8 @@ final class DatabaseIdentifierSafetyTest extends TestCase
         $recorder = $this->recordingPdo($driver);
         $this->useConnection($recorder->pdo);
 
-        Database::view('v');
-        Database::view('v', ['a' => 1, 'b' => 2]);
+        (new Database())->view('v');
+        (new Database())->view('v', ['a' => 1, 'b' => 2]);
 
         $this->assertSame([$withoutWhere, $withWhere], $recorder->sql);
         $this->assertSame([[], [':a' => 1, ':b' => 2]], $recorder->params);
@@ -274,12 +274,12 @@ final class DatabaseIdentifierSafetyTest extends TestCase
     {
         $mysql = $this->recordingPdo('mysql');
         $this->useConnection($mysql->pdo);
-        Database::view('app.v');
+        (new Database())->view('app.v');
         $this->assertSame(['SELECT * FROM `app`.`v`'], $mysql->sql);
 
         $pgsql = $this->recordingPdo('pgsql');
         $this->useConnection($pgsql->pdo);
-        Database::view('app.v');
+        (new Database())->view('app.v');
         $this->assertSame(['SELECT * FROM "app"."v"'], $pgsql->sql);
     }
 
@@ -288,7 +288,7 @@ final class DatabaseIdentifierSafetyTest extends TestCase
         $recorder = $this->recordingPdo('mysql');
         $this->useConnection($recorder->pdo);
 
-        Database::view('v', ['a' => "x' OR '1'='1"]);
+        (new Database())->view('v', ['a' => "x' OR '1'='1"]);
 
         $this->assertStringNotContainsString('OR', $recorder->sql[0]);
         $this->assertSame([':a' => "x' OR '1'='1"], $recorder->params[0]);

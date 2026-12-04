@@ -430,13 +430,13 @@ class Database
     }
 
     /**
-     * Get the database connection
+     * Get the PDO instance of this connection
      *
      * @return PDO
      */
-    public static function getConnection(): PDO
+    public function getConnection(): PDO
     {
-        return static::getPdoInstance();
+        return $this->getPdo();
     }
 
     /**
@@ -485,13 +485,14 @@ class Database
      * @throws PDOException
      * @throws \InvalidArgumentException
      */
-    public static function view(string $viewName, array $where = [], array $params = []): array
+    public function view(string $viewName, array $where = [], array $params = []): array
     {
         if (!static::isValidIdentifier($viewName)) {
             throw new \InvalidArgumentException("Invalid view name \"{$viewName}\".");
         }
 
-        $quote = static::getPdoInstance()->getAttribute(PDO::ATTR_DRIVER_NAME) === 'pgsql' ? '"' : '`';
+        $pdo = $this->getPdo();
+        $quote = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'pgsql' ? '"' : '`';
         $quoteId = fn(string $id): string => $quote . str_replace('.', "{$quote}.{$quote}", $id) . $quote;
 
         $sql = "SELECT * FROM " . $quoteId($viewName);
@@ -511,7 +512,7 @@ class Database
             $sql .= " WHERE " . implode(' AND ', $conditions);
         }
 
-        $stmt = static::getPdoInstance()->prepare($sql);
+        $stmt = $pdo->prepare($sql);
         $stmt->setFetchMode(PDO::FETCH_ASSOC);
         $stmt->execute($params);
 
