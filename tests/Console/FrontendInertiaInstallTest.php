@@ -33,7 +33,7 @@ class Gateway
 {
     public array $middlewareGroups = [
         'web' => [
-            \Phaseolies\Middleware\CsrfTokenMiddleware::class,
+            \Phaseolies\Middleware\CsrfTokenMiddleware::class
         ],
         'api' => [],
     ];
@@ -209,7 +209,12 @@ PHP;
         $this->assertSame(0, $uninstall->handle());
         $this->assertSame([], $uninstall->capturedWarnings);
         $this->assertSame([['remove', 'doppar/inertia-bridge']], $uninstall->composerCalls);
-        $this->assertSame(str_replace('    "launchers" => [', "    \"debug\" => true,\n    \"launchers\" => [", self::APP_CONFIG), $this->read('runtime/config/app.php'));
+        $this->assertSame(str_replace(
+            ['    "launchers" => [', 'ProfilerLauncher::class //'],
+            ["    \"debug\" => true,\n    \"launchers\" => [", 'ProfilerLauncher::class, //'],
+            self::APP_CONFIG
+        ), $this->read('runtime/config/app.php'));
+        $this->assertSame(0, $this->lint('runtime/config/app.php'));
         $this->assertStringNotContainsString('HandleInertiaRequests', $this->read('src/Http/Gateway.php'));
         $this->assertStringContainsString('Throttle::class', $this->read('src/Http/Gateway.php'));
         $this->assertSame(0, $this->lint('src/Http/Gateway.php'));
@@ -219,6 +224,44 @@ PHP;
         $this->assertStringContainsString("return view('about');", $controller);
         $this->assertStringNotContainsString('inertia(', $controller);
         $this->assertSame("APP_NAME = \"Doppar\"\nAPP_DEBUG = true\n", $this->read('env.toml'));
+    }
+
+    public function testUninstallKeepsEntriesAddedRightAfterTheInstalledOnes(): void
+    {
+        $this->assertSame(0, $this->installer($this->inertiaAnswers())->handle());
+
+        $this->edit('runtime/config/app.php', "InertiaLauncher::class,\n", "InertiaLauncher::class,\n        App\\Launchers\\BillingLauncher::class,\n");
+        $this->edit('src/Http/Gateway.php', "HandleInertiaRequests::class,\n", "HandleInertiaRequests::class,\n            \\App\\Http\\Middleware\\Throttle::class,\n");
+
+        $uninstall = $this->uninstaller();
+
+        $this->assertSame(0, $uninstall->handle());
+        $this->assertSame([], $uninstall->capturedWarnings);
+        $this->assertSame([['remove', 'doppar/inertia-bridge']], $uninstall->composerCalls);
+
+        $this->assertStringContainsString("ProfilerLauncher::class, // profiler\n        App\\Launchers\\BillingLauncher::class,\n    ],", $this->read('runtime/config/app.php'));
+        $this->assertStringNotContainsString('InertiaLauncher', $this->read('runtime/config/app.php'));
+        $this->assertSame(0, $this->lint('runtime/config/app.php'));
+
+        $this->assertStringContainsString("CsrfTokenMiddleware::class,\n            \\App\\Http\\Middleware\\Throttle::class,\n        ],", $this->read('src/Http/Gateway.php'));
+        $this->assertStringNotContainsString('HandleInertiaRequests', $this->read('src/Http/Gateway.php'));
+        $this->assertSame(0, $this->lint('src/Http/Gateway.php'));
+    }
+
+    public function testUninstallKeepsAPhpFileWhenUndoingThePatchWouldNotParse(): void
+    {
+        $this->put('config.php', "<?php\n\nreturn foo(1, BAR);\n");
+        $this->put('config.php.bak', "<?php\n\nreturn foo(1);\n");
+
+        $restore = new \ReflectionMethod(FrontendUninstallCommand::class, 'restoreFrontendFile');
+        $restored = $restore->invoke($this->uninstaller(), Env::path('config.php'), [
+            'backup' => Env::path('config.php.bak'),
+            'checksum' => 'changed',
+            'patches' => [['original' => ' BAR', 'patched' => ', BAR']],
+        ]);
+
+        $this->assertFalse($restored);
+        $this->assertSame("<?php\n\nreturn foo(1, BAR);\n", $this->read('config.php'));
     }
 
     public function testUninstallKeepsAFileWhoseInstalledLinesWereEdited(): void

@@ -173,10 +173,56 @@ trait InteractsWithFrontendScaffoldState
         $suffix = $this->extendToLineEnd($original, $suffix);
         $suffix = min($suffix, $this->extendToLineEnd($patched, $suffix));
 
-        $state['files'][$path]['patches'][] = [
-            'original' => substr($original, $start, strlen($original) - $start - $suffix),
-            'patched' => substr($patched, $start, strlen($patched) - $start - $suffix),
+        $state['files'][$path]['patches'][] = $this->frontendPatchHunk(
+            substr($original, $start, strlen($original) - $start - $suffix),
+            substr($patched, $start, strlen($patched) - $start - $suffix)
+        );
+    }
+
+    /**
+     * Narrow a patch that appends lines after a separating comma to just the appended lines.
+     *
+     * @param string $original
+     * @param string $patched
+     * @return array{original: string, patched: string}
+     */
+    protected function frontendPatchHunk(string $original, string $patched): array
+    {
+        $before = explode("\n", $original);
+        $after = explode("\n", $patched);
+
+        if ($original === '' || count($after) <= count($before)) {
+            return ['original' => $original, 'patched' => $patched];
+        }
+
+        foreach ($before as $index => $line) {
+            if ($after[$index] !== $line && !$this->addsOneComma($line, $after[$index])) {
+                return ['original' => $original, 'patched' => $patched];
+            }
+        }
+
+        return [
+            'original' => '',
+            'patched' => "\n" . implode("\n", array_slice($after, count($before))),
         ];
+    }
+
+    /**
+     * Determine whether a line differs from another only by one inserted comma.
+     *
+     * @param string $line
+     * @param string $changed
+     * @return bool
+     */
+    protected function addsOneComma(string $line, string $changed): bool
+    {
+        if (strlen($changed) !== strlen($line) + 1) {
+            return false;
+        }
+
+        $offset = strspn($line ^ $changed, "\0");
+
+        return $changed[$offset] === ',' && substr($changed, 0, $offset) . substr($changed, $offset + 1) === $line;
     }
 
     /**
@@ -320,7 +366,28 @@ trait InteractsWithFrontendScaffoldState
             $contents = str_replace($patch['patched'], $patch['original'], $contents);
         }
 
+        if (str_ends_with($path, '.php') && !$this->parsesAsPhp($contents)) {
+            return false;
+        }
+
         return file_put_contents($path, $contents) !== false;
+    }
+
+    /**
+     * Determine whether the given source is valid PHP.
+     *
+     * @param string $contents
+     * @return bool
+     */
+    protected function parsesAsPhp(string $contents): bool
+    {
+        try {
+            token_get_all($contents, TOKEN_PARSE);
+        } catch (\ParseError) {
+            return false;
+        }
+
+        return true;
     }
 
     /**
