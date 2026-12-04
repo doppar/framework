@@ -97,10 +97,10 @@ class FrontendInstallCommand extends Command
                 'force' => (bool) $this->option('force'),
             ];
 
-            $state = $this->newFrontendScaffoldState($options);
+            $state = $this->resumeFrontendScaffoldState($options);
 
             if ($requiresBridge) {
-                $state['composer'] = ['doppar/inertia-bridge'];
+                $state['composer'] = array_values(array_unique([...$state['composer'] ?? [], 'doppar/inertia-bridge']));
                 $this->saveFrontendScaffoldState($state);
             }
 
@@ -114,6 +114,7 @@ class FrontendInstallCommand extends Command
                 if ($installDependencies) {
                     $this->rememberFrontendDirectoryLifecycle($state, base_path('node_modules'));
                     $this->installNodeDependencies($packageManager);
+                    $this->rememberFrontendFileChecksum($state, $this->dependencyLockFile($packageManager));
                 }
             } finally {
                 $this->saveFrontendScaffoldState($state);
@@ -273,6 +274,7 @@ class FrontendInstallCommand extends Command
         }
 
         file_put_contents($path, $contents);
+        $this->rememberFrontendFileChecksum($state, $path);
         $this->line("  <fg=green>Wrote</> <fg=white>{$path}</>");
     }
 
@@ -629,6 +631,7 @@ class FrontendInstallCommand extends Command
                 ];
             }
 
+            $this->rememberFrontendFileChecksum($state, $middleware);
             $this->line("  <fg=green>Wrote</> <fg=white>{$middleware}</>");
         }
 
@@ -731,6 +734,8 @@ class FrontendInstallCommand extends Command
         if ($patched !== $contents) {
             $this->rememberFrontendFileMutation($state, $path);
             file_put_contents($path, $patched);
+            $this->rememberFrontendFilePatch($state, $path, $contents, $patched);
+            $this->rememberFrontendFileChecksum($state, $path);
             $this->line("  <fg=green>Updated</> <fg=white>{$path}</>");
         }
 
@@ -889,13 +894,22 @@ class FrontendInstallCommand extends Command
             return;
         }
 
-        $lockFile = match ($packageManager) {
+        $this->rememberFrontendFileMutation($state, $this->dependencyLockFile($packageManager));
+    }
+
+    /**
+     * Get the lock file written by the given package manager.
+     *
+     * @param string $packageManager
+     * @return string
+     */
+    protected function dependencyLockFile(string $packageManager): string
+    {
+        return match ($packageManager) {
             'pnpm' => base_path('pnpm-lock.yaml'),
             'yarn' => base_path('yarn.lock'),
             default => base_path('package-lock.json'),
         };
-
-        $this->rememberFrontendFileMutation($state, $lockFile);
     }
 
     /**

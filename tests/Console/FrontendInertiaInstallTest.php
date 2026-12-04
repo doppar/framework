@@ -129,7 +129,9 @@ PHP;
             }
         };
 
-        mkdir(Env::path('src/Http/Middleware'), 0755, true);
+        if (!is_dir(Env::path('src/Http/Middleware'))) {
+            mkdir(Env::path('src/Http/Middleware'), 0755, true);
+        }
         $command->choices = ['Which client framework do you want to use?' => 'React'];
         $command->fakeConfirmAnswers = $confirm;
         $command->composerSucceeds = $composerSucceeds;
@@ -191,6 +193,76 @@ PHP;
         $this->assertSame("APP_NAME = \"Doppar\"\n", $this->read('env.toml'));
         $this->assertFileDoesNotExist(Env::path('src/Http/Middleware/HandleInertiaRequests.php'));
         $this->assertFileDoesNotExist(Env::path('templates/views/app.odo.php'));
+    }
+
+    public function testUninstallKeepsEditsMadeAfterInstall(): void
+    {
+        $this->assertSame(0, $this->installer($this->inertiaAnswers())->handle());
+
+        $this->edit('runtime/config/app.php', '    "launchers" => [', "    \"debug\" => true,\n    \"launchers\" => [");
+        $this->edit('src/Http/Gateway.php', "'api' => [],", "'api' => [\n            \\App\\Http\\Middleware\\Throttle::class,\n        ],");
+        $this->edit('src/Http/Controllers/WelcomeController.php', "class WelcomeController\n{\n", "class WelcomeController\n{\n    public function about()\n    {\n        return view('about');\n    }\n\n");
+        file_put_contents(Env::path('env.toml'), $this->read('env.toml') . "APP_DEBUG = true\n");
+
+        $uninstall = $this->uninstaller();
+
+        $this->assertSame(0, $uninstall->handle());
+        $this->assertSame([], $uninstall->capturedWarnings);
+        $this->assertSame([['remove', 'doppar/inertia-bridge']], $uninstall->composerCalls);
+        $this->assertSame(str_replace('    "launchers" => [', "    \"debug\" => true,\n    \"launchers\" => [", self::APP_CONFIG), $this->read('runtime/config/app.php'));
+        $this->assertStringNotContainsString('HandleInertiaRequests', $this->read('src/Http/Gateway.php'));
+        $this->assertStringContainsString('Throttle::class', $this->read('src/Http/Gateway.php'));
+        $this->assertSame(0, $this->lint('src/Http/Gateway.php'));
+
+        $controller = $this->read('src/Http/Controllers/WelcomeController.php');
+        $this->assertStringContainsString("return view('welcome');", $controller);
+        $this->assertStringContainsString("return view('about');", $controller);
+        $this->assertStringNotContainsString('inertia(', $controller);
+        $this->assertSame("APP_NAME = \"Doppar\"\nAPP_DEBUG = true\n", $this->read('env.toml'));
+    }
+
+    public function testUninstallKeepsAFileWhoseInstalledLinesWereEdited(): void
+    {
+        $this->assertSame(0, $this->installer($this->inertiaAnswers())->handle());
+
+        $this->edit('src/Http/Controllers/WelcomeController.php', "'Welcome', [", "'Home', [\n            'user' => auth()->user(),");
+        $edited = $this->read('src/Http/Controllers/WelcomeController.php');
+
+        $uninstall = $this->uninstaller();
+
+        $this->assertSame(0, $uninstall->handle());
+        $this->assertSame($edited, $this->read('src/Http/Controllers/WelcomeController.php'));
+        $this->assertSame(self::APP_CONFIG, $this->read('runtime/config/app.php'));
+        $this->assertSame([], $uninstall->composerCalls);
+
+        $warnings = implode("\n", $uninstall->capturedWarnings);
+        $this->assertStringContainsString('WelcomeController.php because it changed after frontend:install', $warnings);
+        $this->assertStringContainsString('composer remove doppar/inertia-bridge', $warnings);
+    }
+
+    public function testASecondForcedInstallKeepsTheFirstInstallRecord(): void
+    {
+        $this->assertSame(0, $this->installer($this->inertiaAnswers())->handle());
+
+        $again = $this->installer([
+            'Do you want to use Inertia?' => false,
+            'Do you want to install frontend dependencies now?' => false,
+        ]);
+        $again->fakeOptions['force'] = true;
+
+        $this->assertSame(0, $again->handle());
+        $this->assertSame([], $again->composerCalls);
+
+        $uninstall = $this->uninstaller();
+
+        $this->assertSame(0, $uninstall->handle());
+        $this->assertSame([['remove', 'doppar/inertia-bridge']], $uninstall->composerCalls);
+        $this->assertSame(self::APP_CONFIG, $this->read('runtime/config/app.php'));
+        $this->assertSame(self::GATEWAY, $this->read('src/Http/Gateway.php'));
+        $this->assertSame(self::WELCOME_CONTROLLER, $this->read('src/Http/Controllers/WelcomeController.php'));
+        $this->assertSame("welcome\n", $this->read('templates/views/welcome.odo.php'));
+        $this->assertFileDoesNotExist(Env::path('src/Http/Middleware/HandleInertiaRequests.php'));
+        $this->assertFileDoesNotExist(Env::path('templates/client/js/Pages/Welcome.tsx'));
     }
 
     public function testSsrInstallKeepsSsrEnabled(): void
@@ -256,6 +328,25 @@ PHP;
         $this->assertSame(0, $install->handle());
         $this->assertSame(0, $this->uninstaller()->handle());
         $this->assertDirectoryDoesNotExist(Env::path('templates/views/layouts'));
+    }
+
+    /**
+     * @return array<string, bool>
+     */
+    private function inertiaAnswers(): array
+    {
+        return [
+            'Do you want to use Inertia?' => true,
+            'Do you want server-side rendering (SSR)?' => false,
+            'Do you want to install frontend dependencies now?' => false,
+        ];
+    }
+
+    private function edit(string $path, string $search, string $replace): void
+    {
+        $contents = $this->read($path);
+        $this->assertSame(1, substr_count($contents, $search));
+        file_put_contents(Env::path($path), str_replace($search, $replace, $contents));
     }
 
     private function lint(string $path): int
