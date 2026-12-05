@@ -1,5 +1,21 @@
 # Release Notes
 
+## v4.10.0 - 2026-12-05
+
+* Fix raw ORDER BY / GROUP BY values being bound before WHERE values by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/416
+* Fix SQL injection through the operator in nested whereLinked() by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/417
+* Fix relation existence subqueries joining on the wrong keys and self-referencing tables by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/418
+* Fix selectRaw() double-quoting string values and corrupting special characters by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/419
+* Fix ifNotExists() dropping its callback, and accept a callback in absent() and orAbsent() by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/420
+* Fix embedCount() matching counts by primary key instead of the relation's local key by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/421
+* Fix paginate() and cursorPaginate() trusting raw page, cursor and per-page input by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/422
+* Fix distinct() with raw ORDER BY and keep joins, limit and offset by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/423
+* Store explicitly null attributes on insert instead of falling back to column defaults by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/424
+* Add hold() and freeze() row locks to the entity builders by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/425
+* Make getConnection() and view() use the connection chosen with DB::connection() by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/426
+* Always return a list of rows from DB::query() by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/427
+* Add Inertia support to frontend:install, accept X-XSRF-TOKEN, and fix built chunk URLs by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/415
+
 ## v4.9.4 - 2026-11-25
 
 * Fix template, view, error page, config and cast bugs by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/414
