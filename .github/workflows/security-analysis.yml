@@ -12,10 +12,6 @@ on:
 permissions:
   contents: read
 
-env:
-  # doppar/faultline requires doppar/framework 4.*, which this checkout must satisfy.
-  COMPOSER_ROOT_VERSION: 4.x-dev
-
 jobs:
   composer-audit:
     runs-on: ubuntu-24.04
@@ -37,7 +33,7 @@ jobs:
           coverage: none
 
       - name: Set Framework version
-        run: composer config version "2.x-dev"
+        run: composer config version "4.x-dev"
 
       - name: Install dependencies
         uses: nick-fields/retry@v3
