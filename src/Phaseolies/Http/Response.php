@@ -8,7 +8,7 @@ use Phaseolies\Http\Response\JsonResponse;
 use Phaseolies\Http\Response\HttpStatus;
 use Phaseolies\Http\Exceptions\HttpException;
 use Phaseolies\Http\Controllers\Controller;
-use Phaseolies\Error\JsonErrorRenderer;
+use Doppar\Faultline\JsonErrorRenderer;
 use Phaseolies\Database\Entity\Builder;
 use Phaseolies\Database\Entity\Model;
 

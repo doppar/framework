@@ -14,7 +14,7 @@ use Phaseolies\Http\Exceptions\HttpException;
 use Phaseolies\Http\Exceptions\BadRequestHttpException;
 use Phaseolies\Http\Exceptions\HttpResponseException;
 use Phaseolies\Session\Contracts\CommittableSession;
-use Phaseolies\Error\ErrorHandler;
+use Doppar\Faultline\ErrorHandler;
 use Phaseolies\DI\Container;
 use Phaseolies\Config\Config;
 use Phaseolies\Support\DeferScope;

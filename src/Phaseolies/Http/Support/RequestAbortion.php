@@ -2,7 +2,7 @@
 
 namespace Phaseolies\Http\Support;
 
-use Phaseolies\Error\JsonErrorRenderer;
+use Doppar\Faultline\JsonErrorRenderer;
 use Phaseolies\Http\Contracts\RequestAbortionInterface;
 use Phaseolies\Http\Exceptions\HttpResponseException;
 use Phaseolies\Http\Exceptions\HttpException;

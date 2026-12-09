@@ -9,6 +9,10 @@ on:
   schedule:
     - cron: '0 0 * * *'
 
+env:
+  # doppar/faultline requires doppar/framework 4.*, which this checkout must satisfy.
+  COMPOSER_ROOT_VERSION: 4.x-dev
+
 jobs:
   linux_tests:
     runs-on: ubuntu-24.04
