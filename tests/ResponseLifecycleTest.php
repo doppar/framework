@@ -7,7 +7,7 @@ require_once __DIR__ . '/Support/MockContainer.php';
 use Mockery;
 use Phaseolies\Application;
 use Phaseolies\DI\Container;
-use Phaseolies\Error\JsonErrorRenderer;
+use Doppar\Faultline\JsonErrorRenderer;
 use Phaseolies\Http\Controllers\Controller;
 use Phaseolies\Http\Exceptions\HttpResponseException;
 use Phaseolies\Http\Request;

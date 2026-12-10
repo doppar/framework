@@ -22,6 +22,7 @@
     "php": "^8.5",
     "chillerlan/php-qrcode": "^6.0",
     "devium/toml": "^1.1",
+    "doppar/faultline": "^4.0",
     "dragonmantank/cron-expression": "^3.6",
     "monolog/monolog": "^3.10",
     "nesbot/carbon": "^3.14",

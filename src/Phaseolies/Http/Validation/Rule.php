@@ -2,7 +2,7 @@
 
 namespace Phaseolies\Http\Validation;
 
-use Phaseolies\Error\JsonErrorRenderer;
+use Doppar\Faultline\JsonErrorRenderer;
 use Phaseolies\Session\MessageBag;
 use Phaseolies\Http\Support\ValidationRules;
 use Phaseolies\Http\Response;

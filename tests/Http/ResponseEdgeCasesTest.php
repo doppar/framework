@@ -6,7 +6,7 @@ require_once __DIR__ . '/../Support/MockContainer.php';
 
 use Phaseolies\Database\Entity\Model;
 use Phaseolies\DI\Container;
-use Phaseolies\Error\Handlers\JsonErrorHandler;
+use Doppar\Faultline\Handlers\JsonErrorHandler;
 use Phaseolies\Http\Exceptions\HttpException;
 use Phaseolies\Http\Exceptions\TooManyRequestsHttpException;
 use Phaseolies\Http\Request;
