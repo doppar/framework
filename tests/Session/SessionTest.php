@@ -952,6 +952,28 @@ class SessionTest extends TestCase
         $this->assertNull($store->read($id));
     }
 
+    public function testEnableAppliesAnIdChangeRequestedInMemory(): void
+    {
+        foreach (['regenerate', 'invalidate'] as $method) {
+            $store = $this->store();
+            $id = $this->seedSession($store, ['cart' => 'apple']);
+            $session = $this->statelessSession($store, [self::COOKIE => $id]);
+
+            $session->{$method}();
+            $session->put('user', 7);
+            $session->enable();
+            $session->commit(new Response());
+
+            $this->assertNull($store->read($id), "The old id survived {$method}().");
+            $this->assertNotSame($id, $session->getId());
+
+            $data = $store->read($session->getId())['data'];
+
+            $this->assertSame(7, $data['user']);
+            $this->assertSame($method === 'regenerate' ? 'apple' : null, $data['cart'] ?? null);
+        }
+    }
+
     public function testDisableWinsOverAnEarlierEnable(): void
     {
         $session = $this->statelessSession($this->store());

@@ -197,6 +197,10 @@ class Session implements SessionInterface, CommittableSession, StatefulSession
         $this->loaded = false;
         $this->load();
 
+        if ($this->ending || isset($written['last_regenerated'])) {
+            $this->regenerate();
+        }
+
         if ($this->ending) {
             $this->data = $written;
 
