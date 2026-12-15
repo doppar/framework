@@ -247,6 +247,30 @@ namespace Tests\Unit\Auth {
             $this->assertSame(1, $authenticateSessionStore->regenerateCallCount);
         }
 
+        public function testTwoFactorIsRefusedWhenNoLoginIsPending()
+        {
+            global $authenticateSessionStore;
+
+            $auth = new SessionTrackingAuthenticate('admin');
+
+            $this->assertFalse($auth->verifyTwoFactorCode('123456'));
+            $this->assertFalse($auth->completeTwoFactorLogin());
+            $this->assertSame(0, $authenticateSessionStore->regenerateCallCount);
+        }
+
+        public function testTwoFactorIsRefusedWhenThePendingUserNoLongerExists()
+        {
+            global $authenticateSessionStore;
+
+            FakeAuthableModel::$resolvedUser = null;
+            $authenticateSessionStore->put('2fa_admin_user_id', 7);
+
+            $auth = new SessionTrackingAuthenticate('admin');
+
+            $this->assertFalse($auth->verifyTwoFactorCode('123456'));
+            $this->assertFalse($auth->completeTwoFactorLogin());
+        }
+
         public function testLoginAcceptsAuthable()
         {
             $user = new FakeAuthableModel();
