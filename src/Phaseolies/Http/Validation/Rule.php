@@ -72,10 +72,12 @@ trait Rule
             }
 
             $fieldRules = $this->splitRules($value);
+            $expectsFile = $this->expectsFile($fieldRules);
+
             foreach ($fieldRules as $rule) {
                 $ruleValue = $this->_getRuleSuffix($rule);
                 $rule = $this->_removeRuleSuffix($rule);
-                $errorMessage = $this->sanitizeUserRequest($input, $fieldName, $rule, $ruleValue);
+                $errorMessage = $this->sanitizeUserRequest($input, $fieldName, $rule, $ruleValue, $expectsFile);
                 if ($errorMessage && ! in_array($errorMessage, $errors[$fieldName] ?? [], true)) {
                     $errors[$fieldName][] = $errorMessage;
                 }

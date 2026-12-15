@@ -324,7 +324,7 @@ namespace Tests\Unit\Storage {
 
             $this->assertTrue($stored);
             $this->assertCount(1, $storedFiles);
-            $this->assertMatchesRegularExpression('/^\d+_avatar\.png$/', basename($storedFiles[0]));
+            $this->assertMatchesRegularExpression('/^\d+_[0-9a-f]{16}_avatar\.png$/', basename($storedFiles[0]));
             $this->assertSame('avatar payload', (string) file_get_contents($storedFiles[0]));
         }
 
@@ -386,7 +386,19 @@ namespace Tests\Unit\Storage {
 
             $this->assertStringNotContainsString('/', $unique);
             $this->assertStringNotContainsString('..', $unique);
-            $this->assertMatchesRegularExpression('/^\d+_passwd$/', $unique);
+            $this->assertMatchesRegularExpression('/^\d+_[0-9a-f]{16}_passwd$/', $unique);
+        }
+
+        public function testFilesWithTheSameNameStoredTogetherDoNotOverwriteEachOther(): void
+        {
+            foreach (['one', 'two'] as $contents) {
+                $this->assertTrue($this->makeUploadedStyleFile('image.jpg', $contents, 'image/jpeg')->store('photos'));
+            }
+
+            $stored = array_map('file_get_contents', glob($this->publicRoot . '/photos/*') ?: []);
+            sort($stored);
+
+            $this->assertSame(['one', 'two'], $stored);
         }
 
         public function testStoreContainsUploadEvenWhenClientFileNameAttemptsTraversal(): void

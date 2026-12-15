@@ -131,4 +131,129 @@ class FileValidationRuleTest extends TestCase
 
         $this->assertFalse($this->passes(['file' => 'image']));
     }
+
+    private function errors(array $data, array $rules): array
+    {
+        $sanitizer = new Sanitizer($data, $rules);
+        $sanitizer->validate();
+
+        return $sanitizer->errors()['errors'];
+    }
+
+    private function registerUploadedFiles(string $field, array $contents): void
+    {
+        $files = [];
+
+        foreach ($contents as $index => $content) {
+            $this->registerUploadedFile($field, $content);
+
+            foreach ($_FILES[$field] as $key => $value) {
+                $files[$key][$index] = $value;
+            }
+        }
+
+        $_FILES[$field] = $files;
+    }
+
+    private function png(int $width = 1, int $height = 1): string
+    {
+        return "\x89PNG\r\n\x1a\n" . pack('N', 13) . 'IHDR' . pack('NN', $width, $height) . "\x08\x02\0\0\0\0\0\0\0";
+    }
+
+    public function testAnUploadDoesNotSwitchOffTheRulesOfAValueField(): void
+    {
+        $this->registerUploadedFile('email', 'x');
+        $this->registerUploadedFile('role', 'x');
+
+        $errors = $this->errors(
+            ['email' => 'nope', 'role' => 'admin'],
+            ['email' => 'required|email', 'role' => 'required|in:user,editor']
+        );
+
+        $this->assertSame(['email', 'role'], array_keys($errors));
+    }
+
+    public function testAnUploadDoesNotSatisfyARequiredValueField(): void
+    {
+        $this->registerUploadedFile('email', 'x');
+
+        $this->assertFalse($this->passes(['email' => 'required|email']));
+    }
+
+    public function testAValueSentNextToAnUploadIsStillCheckedWhenTheRulesFitBoth(): void
+    {
+        $this->registerUploadedFile('bio', 'x');
+
+        $this->assertTrue($this->passes(['bio' => 'required|max:5']));
+        $this->assertSame([], $this->errors(['bio' => 'short'], ['bio' => 'required|max:5']));
+        $this->assertArrayHasKey('bio', $this->errors(['bio' => 'far too long'], ['bio' => 'required|max:5']));
+    }
+
+    public function testAValueDoesNotSatisfyAFileField(): void
+    {
+        $this->assertArrayHasKey('photo', $this->errors(['photo' => 'text'], ['photo' => 'required|image']));
+        $this->assertArrayHasKey('photo', $this->errors(['photo' => 'text'], ['photo' => 'max:2M']));
+        $this->assertSame([], $this->errors(['photo' => ''], ['photo' => 'null|image|max:2M']));
+    }
+
+    public function testAnUploadRefusedByPhpFailsValidation(): void
+    {
+        foreach (['required', 'required|max:2M', 'null|image|mimes:png', 'dimensions:max_width=10'] as $rules) {
+            $_FILES['photo'] = [
+                'name' => 'big.png', 'type' => '', 'tmp_name' => '', 'error' => UPLOAD_ERR_INI_SIZE, 'size' => 0,
+            ];
+
+            $this->assertSame(
+                ['photo' => ['The Photo failed to upload.']],
+                $this->errors([], ['photo' => $rules]),
+                $rules
+            );
+        }
+    }
+
+    public function testMaxWithoutAUnitIsInKilobytes(): void
+    {
+        $this->registerUploadedFile('photo', str_repeat('a', 2048));
+
+        $this->assertTrue($this->passes(['photo' => 'required|max:2']));
+        $this->assertFalse($this->passes(['photo' => 'required|max:1']));
+        $this->assertFalse($this->passes(['photo' => 'required|max:2047B']));
+    }
+
+    public function testEveryFileOfAMultipleUploadIsValidated(): void
+    {
+        $this->registerUploadedFiles('photos', [$this->png(), $this->png()]);
+        $this->assertTrue($this->passes(['photos' => 'required|array|image|mimes:png|max:2M']));
+
+        $this->registerUploadedFiles('photos', [$this->png(), 'not an image']);
+        $this->assertFalse($this->passes(['photos' => 'required|image']));
+        $this->assertFalse($this->passes(['photos' => 'required|mimes:png']));
+    }
+
+    public function testAnEmptyMultipleUploadIsNotAnUpload(): void
+    {
+        $_FILES['photos'] = [
+            'name' => [''], 'type' => [''], 'tmp_name' => [''], 'error' => [UPLOAD_ERR_NO_FILE], 'size' => [0],
+        ];
+
+        $this->assertFalse($this->passes(['photos' => 'required|image']));
+        $this->assertTrue($this->passes(['photos' => 'null|image']));
+    }
+
+    public function testArrayRuleRejectsASingleUpload(): void
+    {
+        $this->registerUploadedFile('photos', $this->png());
+
+        $this->assertFalse($this->passes(['photos' => 'required|array|image']));
+    }
+
+    public function testDimensionsChecksImagesAndRejectsOtherFiles(): void
+    {
+        $this->registerUploadedFile('photo', $this->png(20, 10));
+        $this->assertTrue($this->passes(['photo' => 'dimensions:max_width=20,max_height=10']));
+        $this->assertFalse($this->passes(['photo' => 'dimensions:max_width=19']));
+
+        $this->registerUploadedFile('photo', 'not an image');
+        $this->assertFalse($this->passes(['photo' => 'dimensions:max_width=100']));
+    }
 }

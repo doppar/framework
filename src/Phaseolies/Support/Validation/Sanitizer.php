@@ -82,9 +82,10 @@ class Sanitizer
             }
 
             $rulesArray = $this->splitRules($ruleString);
+            $expectsFile = $this->expectsFile($rulesArray);
 
             foreach ($rulesArray as $rule) {
-                $this->applyRule($field, $rule);
+                $this->applyRule($field, $rule, $expectsFile);
             }
         }
 
@@ -143,8 +144,9 @@ class Sanitizer
      *
      * @param string $field
      * @param string $rule
+     * @param bool|null $expectsFile
      */
-    protected function applyRule(string $field, string $rule)
+    protected function applyRule(string $field, string $rule, ?bool $expectsFile = null)
     {
         $value = $this->data[$field] ?? null;
 
@@ -154,7 +156,7 @@ class Sanitizer
             [$rule, $param] = explode(':', $rule, 2);
         }
 
-        $errorMessage = $this->sanitizeUserRequest($this->data, $field, $rule, $param ?? null);
+        $errorMessage = $this->sanitizeUserRequest($this->data, $field, $rule, $param ?? null, $expectsFile);
 
         if ($errorMessage) {
             $this->addError($field, $errorMessage);

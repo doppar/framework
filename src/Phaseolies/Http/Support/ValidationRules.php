@@ -13,6 +13,19 @@ trait ValidationRules
     protected Translator $translator;
 
     /**
+     * The rules that check a plain value and can never be met by an uploaded file.
+     *
+     * @var array<int, string>
+     */
+    private const VALUE_RULES = [
+        'email', 'min', 'unique', 'date', 'gte', 'lte', 'gt', 'lt', 'int', 'float', 'between',
+        'same_as', 'exists_in', 'alpha', 'alpha_num', 'alpha_dash', 'numeric', 'url', 'ip',
+        'ipv4', 'ipv6', 'json', 'boolean', 'confirmed', 'different', 'in', 'not_in', 'regex',
+        'phone', 'digits', 'min_digits', 'max_digits', 'size', 'starts_with', 'ends_with',
+        'uuid', 'date_format', 'uppercase', 'lowercase', 'slug', 'string', 'timezone',
+    ];
+
+    /**
      * Set the translator
      *
      * @param Translator $translator
@@ -94,6 +107,7 @@ trait ValidationRules
             'string'      => 'The :attribute must be a string.',
             'array'       => 'The :attribute must be an array.',
             'timezone'    => 'The :attribute must be a valid timezone.',
+            'file.uploaded' => 'The :attribute failed to upload.',
         ];
 
         return $defaultMessages[$rule] ?? 'Validation failed.';
@@ -123,18 +137,29 @@ trait ValidationRules
      * @param string $fieldName
      * @param string $rule
      * @param mixed $ruleValue
+     * @param bool|null $expectsFile
      * @return string|null
      */
     protected function sanitizeUserRequest(
         array $input,
         string $fieldName,
         string $rule,
-        mixed $ruleValue = null
+        mixed $ruleValue = null,
+        ?bool $expectsFile = null
     ): ?string {
         $this->setTranslator(app('translator'));
 
-        if ($this->isFileField($fieldName)) {
-            return $this->validateFile($fieldName, $rule, $ruleValue);
+        $files = $expectsFile === false ? [] : $this->uploadedFiles($fieldName);
+        $hasValue = ! $this->isNullable($input, $fieldName);
+
+        if ($files !== []) {
+            $errorMessage = $this->validateFiles($fieldName, $files, $rule, $ruleValue);
+
+            if ($errorMessage !== null || $expectsFile || ! $hasValue) {
+                return $errorMessage;
+            }
+        } elseif ($expectsFile && $hasValue) {
+            return $this->getErrorMessage('file.required', $fieldName);
         }
 
         if ($rule === 'required') {
@@ -498,10 +523,9 @@ trait ValidationRules
      */
     protected function isSameAs(array $input, string $fieldName, string $otherField): bool
     {
-        $value = trim($input[$fieldName] ?? '');
-        $otherValue = trim($input[$otherField] ?? '');
+        $otherValue = $input[$otherField] ?? '';
 
-        return $value === $otherValue;
+        return is_scalar($otherValue) && trim($input[$fieldName] ?? '') === trim($otherValue);
     }
 
     /**
@@ -629,7 +653,7 @@ trait ValidationRules
 
         $compareDate = $ruleValue === 'today' ? date('Y-m-d') : $ruleValue;
 
-        return strtotime($date) <= strtotime($compareDate);
+        return strtotime($date) !== false && strtotime($date) <= strtotime($compareDate);
     }
 
     /**
@@ -663,39 +687,115 @@ trait ValidationRules
 
         $compareDate = $ruleValue === 'today' ? date('Y-m-d') : $ruleValue;
 
-        return strtotime($date) < strtotime($compareDate);
+        return strtotime($date) !== false && strtotime($date) < strtotime($compareDate);
     }
 
     /**
-     * Check if the field is a file field.
+     * Determine if a set of rules describes an upload, a plain value, or either of them (null).
      *
-     * @param string $fieldName
-     * @return bool
+     * @param array<int, string> $rules
+     * @return bool|null
      */
-    protected function isFileField(string $fieldName): bool
+    protected function expectsFile(array $rules): ?bool
     {
-        return isset($_FILES[$fieldName]) && $_FILES[$fieldName]['error'] !== UPLOAD_ERR_NO_FILE;
+        $expectsFile = null;
+
+        foreach ($rules as $rule) {
+            $name = $this->_removeRuleSuffix($rule);
+            $isSizeWithUnit = (bool) preg_match('/^max:\s*\d+\s*[KMGB]/i', $rule);
+
+            if ($isSizeWithUnit || in_array($name, ['image', 'mimes', 'dimensions'], true)) {
+                return true;
+            }
+
+            if (in_array($name, self::VALUE_RULES, true)) {
+                $expectsFile = false;
+            }
+        }
+
+        return $expectsFile;
     }
 
     /**
-     * Validate a file field based on the given rule.
+     * Get the files sent for a field, one entry per file.
      *
      * @param string $fieldName
+     * @return array<int, array{tmp_name: string, error: int, size: int}>
+     */
+    protected function uploadedFiles(string $fieldName): array
+    {
+        if (! isset($_FILES[$fieldName]['error'])) {
+            return [];
+        }
+
+        $columns = [];
+
+        foreach (['tmp_name', 'error', 'size'] as $key) {
+            $columns[$key] = [];
+            $values = (array) $_FILES[$fieldName][$key];
+
+            array_walk_recursive($values, function ($value) use (&$columns, $key) {
+                $columns[$key][] = $value;
+            });
+        }
+
+        $files = [];
+
+        foreach ($columns['error'] as $index => $error) {
+            if ($error !== UPLOAD_ERR_NO_FILE) {
+                $files[] = [
+                    'tmp_name' => $columns['tmp_name'][$index],
+                    'error' => $error,
+                    'size' => $columns['size'][$index],
+                ];
+            }
+        }
+
+        return $files;
+    }
+
+    /**
+     * Validate every file sent for a field based on the given rule.
+     *
+     * @param string $fieldName
+     * @param array<int, array{tmp_name: string, error: int, size: int}> $files
      * @param string $rule
      * @param mixed $ruleValue
      * @return string|null
      */
-    protected function validateFile(string $fieldName, string $rule, mixed $ruleValue = null): ?string
+    protected function validateFiles(string $fieldName, array $files, string $rule, mixed $ruleValue = null): ?string
     {
-        $file = $_FILES[$fieldName];
+        if ($rule === 'array' && ! is_array($_FILES[$fieldName]['error'])) {
+            return $this->getErrorMessage('array', $fieldName);
+        }
+
+        foreach ($files as $file) {
+            $errorMessage = $this->validateFile($fieldName, $file, $rule, $ruleValue);
+
+            if ($errorMessage !== null) {
+                return $errorMessage;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Validate one uploaded file based on the given rule.
+     *
+     * @param string $fieldName
+     * @param array{tmp_name: string, error: int, size: int} $file
+     * @param string $rule
+     * @param mixed $ruleValue
+     * @return string|null
+     */
+    protected function validateFile(string $fieldName, array $file, string $rule, mixed $ruleValue = null): ?string
+    {
+        if ($file['error'] !== UPLOAD_ERR_OK) {
+            return $this->getErrorMessage('file.uploaded', $fieldName);
+        }
 
         switch ($rule) {
-            case 'required':
-                if ($file['error'] === UPLOAD_ERR_NO_FILE) {
-                    return $this->getErrorMessage('file.required', $fieldName);
-                }
-                break;
-
             case 'image':
                 if (!@getimagesize($file['tmp_name'])) {
                     return $this->getErrorMessage('file.image', $fieldName);
@@ -714,7 +814,13 @@ trait ValidationRules
             case 'dimensions':
                 $dimensions = $this->parseDimensionsRule($ruleValue);
                 if ($dimensions) {
-                    [$width, $height] = getimagesize($file['tmp_name']);
+                    $imageSize = @getimagesize($file['tmp_name']);
+
+                    if (! $imageSize) {
+                        return $this->getErrorMessage('file.image', $fieldName);
+                    }
+
+                    [$width, $height] = $imageSize;
 
                     if (isset($dimensions['min_width']) && $width < $dimensions['min_width']) {
                         return $this->getErrorMessage('file.dimensions.min_width', $fieldName, [
@@ -816,26 +922,21 @@ trait ValidationRules
     }
 
     /**
-     * Parse the size rule value.
+     * Parse the size rule value into bytes. A number without a unit is in kilobytes.
      *
      * @param string $ruleValue
      * @return int
      */
     protected function parseSizeRule(string $ruleValue): int
     {
-        $unit = strtoupper(substr($ruleValue, -1));
-        $size = (int)substr($ruleValue, 0, -1);
+        $ruleValue = strtoupper(trim($ruleValue));
 
-        switch ($unit) {
-            case 'K': // Kilobytes
-                return $size * 1024;
-            case 'M': // Megabytes
-                return $size * 1024 * 1024;
-            case 'G': // Gigabytes
-                return $size * 1024 * 1024 * 1024;
-            default: // Bytes
-                return (int)$ruleValue;
-        }
+        return (int) $ruleValue * match (true) {
+            (bool) preg_match('/GB?\z/', $ruleValue) => 1024 ** 3,
+            (bool) preg_match('/MB?\z/', $ruleValue) => 1024 ** 2,
+            (bool) preg_match('/\dB\z/', $ruleValue) => 1,
+            default => 1024,
+        };
     }
 
     /**
@@ -916,12 +1017,25 @@ trait ValidationRules
     public function checkRecordExists($tableName, $fieldName, $fieldValue): bool
     {
         try {
-            return (bool) db()->bucket($tableName)
-                ->where($fieldName, $fieldValue)
-                ->exists();
+            return $this->recordExists($tableName, $fieldName, $fieldValue);
         } catch (\PDOException $e) {
             return false;
         }
+    }
+
+    /**
+     * Check if a record exists, letting a failed query throw.
+     *
+     * @param string $tableName
+     * @param string $fieldName
+     * @param mixed $fieldValue
+     * @return bool
+     */
+    protected function recordExists(string $tableName, string $fieldName, mixed $fieldValue): bool
+    {
+        return (bool) db()->bucket($tableName)
+            ->where($fieldName, $fieldValue)
+            ->exists();
     }
 
     /**
@@ -957,7 +1071,7 @@ trait ValidationRules
      */
     protected function isRecordUnique(array $input, string $fieldName, string $value): bool
     {
-        return $this->checkRecordExists($value, $fieldName, $input[$fieldName]);
+        return $this->recordExists($value, $fieldName, $input[$fieldName]);
     }
 
     /**
@@ -1307,7 +1421,7 @@ trait ValidationRules
     }
 
     /**
-     * Check if the field value is a valid UUID (v1–v5)
+     * Check if the field value is a valid UUID (v1–v8)
      *
      * @param array $input
      * @param string $fieldName
@@ -1318,7 +1432,7 @@ trait ValidationRules
         $value = $input[$fieldName] ?? '';
 
         return (bool) preg_match(
-            '/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/i',
+            '/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/i',
             $value
         );
     }

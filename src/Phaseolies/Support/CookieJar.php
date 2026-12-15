@@ -124,13 +124,7 @@ class CookieJar
      */
     protected function setCookie(Cookie $cookie): bool
     {
-        if ($cookie->isRaw()) {
-            $name = $cookie->getName();
-            $value = $cookie->getValue() ?? '';
-        } else {
-            $name = str_replace(Cookie::RESERVED_CHARS_FROM, Cookie::RESERVED_CHARS_TO, $cookie->getName());
-            $value = rawurlencode($cookie->getValue() ?? '');
-        }
+        $value = $cookie->getValue() ?? '';
 
         $options = [
             'expires' => $cookie->getExpiresTime(),
@@ -148,26 +142,22 @@ class CookieJar
             $options['partitioned'] = true;
         }
 
+        if ($cookie->isRaw()) {
+            return setrawcookie($cookie->getName(), $value, $options);
+        }
+
+        $name = str_replace(Cookie::RESERVED_CHARS_FROM, Cookie::RESERVED_CHARS_TO, $cookie->getName());
+
         return setcookie($name, $value, $options);
     }
 
     /**
      * Get all cookies that were sent with the current request
      *
-     * @param bool $decodeValues
      * @return array
      */
-    public function all(bool $decodeValues = true): array
+    public function all(): array
     {
-        if (!$decodeValues) {
-            return $_COOKIE;
-        }
-
-        $cookies = [];
-        foreach ($_COOKIE as $name => $value) {
-            $cookies[$name] = is_string($value) ? rawurldecode($value) : $value;
-        }
-
-        return $cookies ?? [];
+        return $_COOKIE;
     }
 }

@@ -125,7 +125,7 @@ class File extends \SplFileInfo
      */
     public function generateUniqueName(): string
     {
-        return time() . '_' . $this->sanitizeFileName($this->getClientOriginalName());
+        return time() . '_' . bin2hex(random_bytes(8)) . '_' . $this->sanitizeFileName($this->getClientOriginalName());
     }
 
     /**

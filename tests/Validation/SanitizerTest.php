@@ -417,8 +417,12 @@ class ValidationRulesTest
         $result = $this->parseSizeRule('100K');
         $this->assertEquals(102400, $result); // 100 * 1024
 
+        $this->assertSame(2097152, $this->parseSizeRule('2MB'));
+        $this->assertSame(1073741824, $this->parseSizeRule('1G'));
+        $this->assertSame(500, $this->parseSizeRule('500B'));
+
         $result = $this->parseSizeRule('500');
-        $this->assertEquals(500, $result);
+        $this->assertEquals(512000, $result); // kilobytes when no unit is given
     }
 
     public function testFormatBytes(): void
