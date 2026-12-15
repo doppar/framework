@@ -99,6 +99,18 @@ trait InteractsWithTwoFactorAuth
     }
 
     /**
+     * Get the user who signed in and still has to complete the 2FA challenge
+     *
+     * @return Authable|null
+     */
+    protected function pendingTwoFactorUser(): ?Authable
+    {
+        $id = session($this->getTwoFactorUserKey());
+
+        return $id === null ? null : $this->getModel()::find($id);
+    }
+
+    /**
      * Verify a 2FA code
      *
      * @param string $code
@@ -106,10 +118,9 @@ trait InteractsWithTwoFactorAuth
      */
     public function verifyTwoFactorCode(string $code): bool
     {
-        $authModel = $this->getModel();
-        $user      = $authModel::find(session($this->getTwoFactorUserKey()));
+        $user = $this->pendingTwoFactorUser();
 
-        if (is_null($user->getTwoFactorSecret())) {
+        if (is_null($user?->getTwoFactorSecret())) {
             return false;
         }
 
@@ -198,9 +209,13 @@ trait InteractsWithTwoFactorAuth
      */
     public function completeTwoFactorLogin(): bool
     {
-        $authModel = $this->getModel();
-        $user      = $authModel::find(session($this->getTwoFactorUserKey()));
-        $remember  = session($this->getTwoFactorRememberKey());
+        $user = $this->pendingTwoFactorUser();
+
+        if ($user === null) {
+            return false;
+        }
+
+        $remember = session($this->getTwoFactorRememberKey());
 
         $this->setUser($user);
 

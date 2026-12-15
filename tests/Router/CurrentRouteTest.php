@@ -329,4 +329,48 @@ class CurrentRouteTest extends TestCase
         $this->assertSame('closure.route', $this->router->currentRouteName());
         $this->assertSame(['auth'], $this->router->getCurrentRouteMiddleware($request));
     }
+
+    public function testReloadingAClosureDoesNotRepeatItsCachedMiddleware(): void
+    {
+        $this->router->routeFile = fn(Router $router) => $router->get('/closure', fn() => 'x')->middleware('throttle:60,1');
+
+        (new \ReflectionProperty(Router::class, 'routeMiddlewares'))->setValue(null, [
+            'GET' => ['/closure' => ['throttle:60,1'], '/cached' => ['auth']],
+        ]);
+
+        $request = $this->request('GET', '/closure');
+
+        $this->assertNotFalse($this->router->reloadOriginalClosure($request));
+        $this->assertSame(['throttle:60,1'], $this->router->getCurrentRouteMiddleware($request));
+
+        $middlewares = (new \ReflectionProperty(Router::class, 'routeMiddlewares'))->getValue();
+
+        $this->assertSame(['auth'], $middlewares['GET']['/cached']);
+    }
+
+    public function testAClosureOfTheApiRouteFileIsFoundInACachedApp(): void
+    {
+        $base = sys_get_temp_dir() . '/doppar-api-routes-' . bin2hex(random_bytes(5));
+        mkdir($base . '/runtime/routes', 0755, true);
+        file_put_contents(
+            $base . '/runtime/routes/api.php',
+            "<?php app('route')->get('closure', fn() => 'api');"
+        );
+
+        (new \ReflectionProperty(MockContainer::class, 'basePath'))->setValue($this->container, $base);
+        $this->container->instance('route', $this->router);
+
+        try {
+            $callback = $this->router->reloadOriginalClosure($this->request('GET', '/api/closure'));
+
+            $this->assertInstanceOf(\Closure::class, $callback);
+            $this->assertSame('api', $callback());
+            $this->assertFalse($this->router->reloadOriginalClosure($this->request('GET', '/closure')));
+        } finally {
+            unlink($base . '/runtime/routes/api.php');
+            rmdir($base . '/runtime/routes');
+            rmdir($base . '/runtime');
+            rmdir($base);
+        }
+    }
 }

@@ -1664,13 +1664,24 @@ class Router
     protected function getOriginalClosure(Request $request): mixed
     {
         $cachedRoutes = self::$routes;
+        $cachedMiddlewares = self::$routeMiddlewares;
 
         self::$routes = [];
+        self::$routeMiddlewares = [];
+
         $this->loadRoutesFromFiles();
+        $this->loadApiRoutesFromFile();
 
         $originalCallback = $this->getCallback($request);
 
         self::$routes = $cachedRoutes;
+        $this->routeIndexesBuilt = false;
+
+        foreach (self::$routeMiddlewares as $method => $middlewares) {
+            $cachedMiddlewares[$method] = ($cachedMiddlewares[$method] ?? []) + $middlewares;
+        }
+
+        self::$routeMiddlewares = $cachedMiddlewares;
 
         return $originalCallback;
     }
@@ -1690,6 +1701,20 @@ class Router
             if (file_exists($file)) {
                 require $file;
             }
+        }
+    }
+
+    /**
+     * Load the routes of the API route file (uncached)
+     *
+     * @return void
+     */
+    protected function loadApiRoutesFromFile(): void
+    {
+        $file = base_path('runtime/routes/api.php');
+
+        if (file_exists($file)) {
+            $this->group(['prefix' => 'api'], fn() => require $file);
         }
     }
 
