@@ -33,9 +33,7 @@ class RouteListCommand extends Command
 
             $cachePath = storage_path('framework/cache/routes.php');
 
-            if (!file_exists($cachePath)) {
-                Pool::call('route:cache');
-            }
+            Pool::call('route:cache');
 
             $routesData = require $cachePath;
 
@@ -48,6 +46,8 @@ class RouteListCommand extends Command
 
             foreach ($routesData['routes'] as $method => $routes) {
                 foreach ($routes as $uri => $handler) {
+                    $handler = $handler['__callback'] ?? $handler;
+
                     if (is_array($handler)) {
                         [$controller, $action] = $handler;
                     } else {

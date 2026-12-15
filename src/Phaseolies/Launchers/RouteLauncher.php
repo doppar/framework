@@ -56,10 +56,9 @@ class RouteLauncher extends ServiceLauncher
      */
     public function launch()
     {
-        if (
-            $this->app->router->shouldCacheRoutes() &&
-            $this->app->router->loadCachedRoutes()
-        ) {
+        $usesCache = $this->app->router->shouldCacheRoutes() && !$this->app->runningInConsole();
+
+        if ($usesCache && $this->app->router->loadCachedRoutes()) {
             return;
         }
 
@@ -67,7 +66,7 @@ class RouteLauncher extends ServiceLauncher
 
         Route::group(['prefix' => 'api'], fn() => require base_path('runtime/routes/api.php'));
 
-        if ($this->app->router->shouldCacheRoutes()) {
+        if ($usesCache) {
             $this->app->router->cacheRoutes();
         }
     }
