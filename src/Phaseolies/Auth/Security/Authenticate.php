@@ -7,6 +7,7 @@ use Phaseolies\Support\Facades\Crypt;
 use Phaseolies\Auth\Authable;
 use Phaseolies\Session\Contracts\CommittableSession;
 use Phaseolies\Session\Contracts\SessionStoreInterface;
+use Phaseolies\Session\Contracts\StatefulSession;
 use Phaseolies\Session\Contracts\UserSessionStore;
 use Phaseolies\Session\SessionManager;
 
@@ -212,7 +213,7 @@ class Authenticate
             );
         }
 
-        if ($this->hasTwoFactorEnabled($user) && !$this->isApiRequest()) {
+        if ($this->hasTwoFactorEnabled($user) && (!$this->isApiRequest() || $this->hasStatefulSession())) {
             session()->put($this->getTwoFactorUserKey(), $user->getAuthIdentifier());
             session()->put($this->getTwoFactorRememberKey(), $remember);
 
@@ -284,24 +285,30 @@ class Authenticate
             return $this->statelessUser;
         }
 
-        $authModel  = $this->getModel();
-        $sessionKey = $this->getSessionKey();
-
         if ($this->isApiRequest()) {
-            $hasAuthApi = false;
             foreach (app('route')->getCurrentMiddlewareNames() ?? [] as $middleware) {
                 if (str_starts_with($middleware, 'auth-api')) {
-                    $hasAuthApi = true;
-                    break;
+                    return app(\Doppar\Flarion\ApiAuthenticate::class)->user();
                 }
             }
-
-            if ($hasAuthApi) {
-                return $this->resolvedUser = $hasAuthApi
-                    ? app(\Doppar\Flarion\ApiAuthenticate::class)->user()
-                    : null;
-            }
         }
+
+        return $this->sessionUser();
+    }
+
+    /**
+     * Get the user signed in through the session or the remember cookie.
+     *
+     * @return Authable|null
+     */
+    public function sessionUser(): ?Authable
+    {
+        if ($this->resolvedUser !== null) {
+            return $this->resolvedUser;
+        }
+
+        $authModel  = $this->getModel();
+        $sessionKey = $this->getSessionKey();
 
         if (session()->has($sessionKey)) {
             $user = $authModel::find(session($sessionKey));
@@ -893,6 +900,18 @@ class Authenticate
     {
         return $store instanceof UserSessionStore
             && $this->getSessionKey() === SessionManager::userSessionKey();
+    }
+
+    /**
+     * Whether the session was turned on for this request by a stateful API middleware.
+     *
+     * @return bool
+     */
+    protected function hasStatefulSession(): bool
+    {
+        $session = session();
+
+        return $session instanceof StatefulSession && $session->isStateful();
     }
 
     /**

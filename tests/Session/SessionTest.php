@@ -872,4 +872,115 @@ class SessionTest extends TestCase
 
         $this->assertSame(1, $store->sweeps);
     }
+
+    private function statelessSession(FileStore $store, array $cookies = []): Session
+    {
+        $session = new Session($store, $this->config);
+        $session->attach($this->request('/api/user', $cookies));
+
+        return $session;
+    }
+
+    private function seedSession(FileStore $store, array $data): string
+    {
+        $id = bin2hex(random_bytes(20));
+        $store->write($id, $data + ['last_regenerated' => time()]);
+
+        return $id;
+    }
+
+    public function testEnableLoadsAndSavesTheSessionOnAStatelessPath(): void
+    {
+        $store = $this->store();
+        $id = $this->seedSession($store, ['user' => 7]);
+        $session = $this->statelessSession($store, [self::COOKIE => $id]);
+
+        $this->assertFalse($session->isStateful());
+
+        $session->enable();
+
+        $this->assertTrue($session->isStateful());
+        $this->assertFalse($session->isStateless());
+        $this->assertSame(7, $session->get('user'));
+
+        $session->put('cart', 'apple');
+        $session->commit(new Response());
+
+        $this->assertSame('apple', $store->read($id)['data']['cart']);
+    }
+
+    public function testEnableReloadsASessionThatWasAlreadyUsedInMemory(): void
+    {
+        $store = $this->store();
+        $id = $this->seedSession($store, ['user' => 7, '_token' => 'stored']);
+        $session = $this->statelessSession($store, [self::COOKIE => $id]);
+
+        $this->assertNull($session->get('user'));
+        $session->put('locale', 'fr');
+        $session->token();
+
+        $session->enable();
+
+        $this->assertSame(7, $session->get('user'));
+        $this->assertSame('fr', $session->get('locale'));
+        $this->assertSame('stored', $session->token());
+    }
+
+    public function testEnableKeepsTheTokenCreatedInMemoryWhenNothingIsStored(): void
+    {
+        $session = $this->statelessSession($this->store());
+        $token = $session->token();
+
+        $session->enable();
+
+        $this->assertSame($token, $session->token());
+    }
+
+    public function testEnableDoesNotUndoASessionEndedInMemory(): void
+    {
+        $store = $this->store();
+        $id = $this->seedSession($store, ['user' => 7]);
+        $session = $this->statelessSession($store, [self::COOKIE => $id]);
+
+        $session->flush();
+        $session->enable();
+
+        $this->assertNull($session->get('user'));
+
+        $session->commit(new Response());
+
+        $this->assertNull($store->read($id));
+    }
+
+    public function testEnableAppliesAnIdChangeRequestedInMemory(): void
+    {
+        foreach (['regenerate', 'invalidate'] as $method) {
+            $store = $this->store();
+            $id = $this->seedSession($store, ['cart' => 'apple']);
+            $session = $this->statelessSession($store, [self::COOKIE => $id]);
+
+            $session->{$method}();
+            $session->put('user', 7);
+            $session->enable();
+            $session->commit(new Response());
+
+            $this->assertNull($store->read($id), "The old id survived {$method}().");
+            $this->assertNotSame($id, $session->getId());
+
+            $data = $store->read($session->getId())['data'];
+
+            $this->assertSame(7, $data['user']);
+            $this->assertSame($method === 'regenerate' ? 'apple' : null, $data['cart'] ?? null);
+        }
+    }
+
+    public function testDisableWinsOverAnEarlierEnable(): void
+    {
+        $session = $this->statelessSession($this->store());
+        $session->enable();
+        $session->disable();
+
+        $this->assertFalse($session->isStateful());
+        $this->assertTrue($session->isStateless());
+    }
 }

@@ -9,12 +9,13 @@ use Phaseolies\Session\Contracts\CommittableSession;
 use Phaseolies\Session\Contracts\LockableSessionStore;
 use Phaseolies\Session\Contracts\SessionInterface;
 use Phaseolies\Session\Contracts\SessionStoreInterface;
+use Phaseolies\Session\Contracts\StatefulSession;
 use Phaseolies\Session\RotationPointer;
 use Phaseolies\Session\SessionManager;
 use Phaseolies\Session\Stores\FileStore;
 use Phaseolies\Utilities\PathMatcher;
 
-class Session implements SessionInterface, CommittableSession
+class Session implements SessionInterface, CommittableSession, StatefulSession
 {
     /**
      * Keys maintained by the session itself that do not make it worth storing.
@@ -74,6 +75,11 @@ class Session implements SessionInterface, CommittableSession
      * Whether persistence is switched off for this request.
      */
     protected bool $disabled = false;
+
+    /**
+     * Whether persistence was explicitly switched on for this request.
+     */
+    protected bool $enabled = false;
 
     /**
      * The id of the session, generated on demand.
@@ -166,6 +172,56 @@ class Session implements SessionInterface, CommittableSession
     public function disable(): void
     {
         $this->disabled = true;
+        $this->enabled = false;
+    }
+
+    /**
+     * Turn persistence on for this request, even on a stateless path.
+     *
+     * @return void
+     */
+    public function enable(): void
+    {
+        $reload = $this->loaded && $this->isStateless();
+
+        $this->disabled = false;
+        $this->enabled = true;
+
+        if (!$reload) {
+            return;
+        }
+
+        $written = $this->data;
+
+        $this->data = [];
+        $this->loaded = false;
+        $this->load();
+
+        if ($this->ending || isset($written['last_regenerated'])) {
+            $this->regenerate();
+        }
+
+        if ($this->ending) {
+            $this->data = $written;
+
+            return;
+        }
+
+        if ($this->storedId !== null) {
+            $written = array_diff_key($written, self::INTERNAL_KEYS, ['_token' => true]);
+        }
+
+        $this->data = array_replace($this->data, $written);
+    }
+
+    /**
+     * Whether persistence was explicitly turned on for this request.
+     *
+     * @return bool
+     */
+    public function isStateful(): bool
+    {
+        return $this->enabled;
     }
 
     /**
@@ -185,6 +241,10 @@ class Session implements SessionInterface, CommittableSession
      */
     public function isStateless(): bool
     {
+        if ($this->enabled) {
+            return false;
+        }
+
         if ($this->disabled) {
             return true;
         }
