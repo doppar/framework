@@ -1,5 +1,11 @@
 # Release Notes
 
+## v4.11.1 - 2026-12-15
+
+* Rebuild the route cache from the route files in route:cache by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/430
+* Fix cached closure routes and two-factor calls without a pending login by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/431
+* Fix validation bypass through uploads, file rules and cookie encoding by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/432
+
 ## v4.11.0 - 2026-12-15
 
 * Move error handling into the doppar/faultline package by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/428
