@@ -1,5 +1,10 @@
 # Release Notes
 
+## v4.11.0 - 2026-12-15
+
+* Move error handling into the doppar/faultline package by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/428
+* Allow stateful sessions on stateless API paths by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/429
+
 ## v4.10.0 - 2026-12-05
 
 * Fix raw ORDER BY / GROUP BY values being bound before WHERE values by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/416
@@ -95,7 +100,7 @@
 ## v4.7.0 - 2026-10-17
 
 * Fix withoutHook() and add withHooks() for bulk queries by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/369
-* Freeze #[Immutable] services registered with a closure or instance() by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/370
+* Freeze #\[Immutable\] services registered with a closure or instance() by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/370
 * Clearer errors for frozen services by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/371
 
 ## v4.6.0 - 2026-10-16
@@ -115,7 +120,7 @@
 ## v4.5.0 - 2026-10-09
 
 * Fix: query builder treats column names like date/time as callbacks by [@abdulmajidcse](https://github.com/abdulmajidcse) in https://github.com/doppar/framework/pull/353
-* (feat) ORM: soft deletes via #[SoftDeletes] by [@abdulmajidcse](https://github.com/abdulmajidcse) in https://github.com/doppar/framework/pull/354
+* (feat) ORM: soft deletes via #\[SoftDeletes\] by [@abdulmajidcse](https://github.com/abdulmajidcse) in https://github.com/doppar/framework/pull/354
 * Fix callback conditions in present() ifExists() being dropped or rewritten and add whereNotIn() to the Entity builder by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/355
 
 ## v4.4.0 - 2026-10-03
@@ -178,7 +183,7 @@
 * Fix #4 done: path traversal in Storage by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/306
 * Fix #5 encryption — APP_KEY decode bug + move to AEAD by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/307
 * Fix #9 after_created hook ordering by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/308
-* Fix Model::__get() swallowing \Throwable by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/309
+* Fix Model::__get() swallowing \\Throwable by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/309
 * resolve terminating callback dependencies via container by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/310
 * fix: enforce enum column values on Postgres and SQLite by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/311
 * fix: Schema::table() generated CREATE TABLE instead of ALTER TABLE on every driver by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/312
@@ -192,7 +197,7 @@
 * finalize the doppar 4.x version welcome page by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/320
 * readme.md updated for 4.x version: by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/321
 * Separate Request::capture() from superglobal reads by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/322
-* fix: Harden Support\File against path traversal and spoofed MIME types by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/323
+* fix: Harden Support\\File against path traversal and spoofed MIME types by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/323
 * Detect real file content for the mimes validation rule by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/324
 * Bump dev master 3.x to 4.x by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/325
 * readme.md updated by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/326
@@ -289,7 +294,7 @@
 ## v3.20.1 - 2026-04-24
 
 * fix: remove all deprecations and php notices and warnings from unit test by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/247
-* Entity model namespace remove and \ added for some classes: by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/248
+* Entity model namespace remove and \\ added for some classes: by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/248
 * Readme.md updated by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/249
 * Add comprehensive Temporal ORM test coverage by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/250
 * remove User model dependencey from framework core code by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/251
@@ -300,13 +305,13 @@
 * Adding some missing unit test by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/242
 * adding missing unit test for or* query by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/243
 * Deprecate CastToDate in favor of attribute cast system by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/244
-* feat: Add #[Computed] attribute for virtual model properties by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/245
+* feat: Add #\[Computed\] attribute for virtual model properties by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/245
 * Fix redundant instantiations and uncached reflection in model internals by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/246
 
 ## v3.19.0 - 2026-04-14
 
 * (feat) Attribute-driven model casting by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/240
-* feat: Observable Model Properties (#[Watches] attribute system) by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/241
+* feat: Observable Model Properties (#\[Watches\] attribute system) by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/241
 
 ## v3.18.1 - 2026-04-07
 
@@ -314,7 +319,7 @@
 
 ## v3.18.0 - 2026-04-05
 
-* (feat) Temporal  Time Travel ORM using #[Temporal] Attribute by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/238
+* (feat) Temporal  Time Travel ORM using #\[Temporal\] Attribute by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/238
 
 ## v3.17.0 - 2026-04-04
 
@@ -384,7 +389,7 @@
 
 * fix: make:controller --c commande by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/208
 * fix: duplicate multiple path on windows for error page by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/207
-* feat(orm): #[Hook] attribute system for declarative model lifecycle hooks by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/209
+* feat(orm): #\[Hook\] attribute system for declarative model lifecycle hooks by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/209
 
 ## v3.9.2 - 2026-03-04
 
@@ -397,7 +402,7 @@
 ## v3.9.0 - 2026-03-02
 
 * Unit test new month count issue: by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/202
-* Boot-time Frozen Services via #[Immutable] by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/203
+* Boot-time Frozen Services via #\[Immutable\] by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/203
 
 ## v3.8.4 - 2026-02-28
 
@@ -426,7 +431,7 @@
 
 ## v3.7.0 - 2026-02-15
 
-* Add Support for #[Bind] Attribute in Console Command Handle Methods by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/191
+* Add Support for #\[Bind\] Attribute in Console Command Handle Methods by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/191
 
 ## v3.6.0 - 2026-02-14
 
@@ -504,7 +509,7 @@
 
 * database connection reset and reconnect method added by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/159
 * new database class function added in DB facades by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/160
-* [unit:test] command added with details and fliter options by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/161
+* \[unit:test\] command added with details and fliter options by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/161
 
 ## v3.0.4 - 2025-12-07
 
@@ -539,7 +544,7 @@
 
 ## v3.0.0-beta.23 - 2025-11-26
 
-* [Error] Handle errors by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/146
+* \[Error\] Handle errors by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/146
 * error page path calling way change to directory separator by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/147
 
 ## v3.0.0-beta.22 - 2025-11-23
@@ -556,7 +561,7 @@
 
 * update the redesign dashboard starter by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/140
 * fix: redesign starter template by [@AR-Shahin](https://github.com/AR-Shahin) in https://github.com/doppar/framework/pull/138
-* Introducing [odo] template engine for doppar by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/141
+* Introducing \[odo\] template engine for doppar by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/141
 
 ## v3.0.0-beta.19 - 2025-11-22
 
@@ -568,7 +573,7 @@
 
 ## v3.0.0-beta.17 - 2025-11-20
 
-* New global [throttle()] helper method to ratelimit request by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/136
+* New global \[throttle()\] helper method to ratelimit request by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/136
 
 ## v3.0.0-beta.16 - 2025-11-18
 
@@ -586,7 +591,7 @@
 
 ## v3.0.0-beta.13 - 2025-11-16
 
-* [Unit Test] Request class and its all trait method by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/129
+* \[Unit Test\] Request class and its all trait method by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/129
 * vendor:publish command updated with cache config by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/130
 
 ## v3.0.0-beta.12 - 2025-11-15
@@ -601,7 +606,7 @@
 
 ## v3.0.0-beta.10 - 2025-11-13
 
-* [Unite Test] All possible test case unit test for DI container by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/122
+* \[Unite Test\] All possible test case unit test for DI container by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/122
 * json null error message issue resolve for 404 by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/123
 * api user() call optimized by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/124
 
@@ -633,7 +638,7 @@
 
 * Nested relationship deep unit test by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/108
 * Unit test for abort() method by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/109
-* #[Transaction] New transanction attribute to reduces boilerplate by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/110
+* #\[Transaction\] New transanction attribute to reduces boilerplate by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/110
 
 ## v3.0.0-beta.4 - 2025-11-03
 
@@ -647,12 +652,12 @@
 ## v3.0.0-beta.2 - 2025-11-02
 
 * URI Prefix and Class Middleware Support for Attribute-Based Routing by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/103
-* New #[Model] Attribute for Route Model Binding by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/104
+* New #\[Model\] Attribute for Route Model Binding by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/104
 
 ## v3.0.0-beta.1 - 2025-11-01
 
-* [Router Class] Unit test by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/96
-* [Sanitizer Class] Unit test by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/97
+* \[Router Class\] Unit test by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/96
+* \[Sanitizer Class\] Unit test by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/97
 * Blade condition unit test by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/98
 * collection take() and takeLast() method by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/99
 * ValidationRule trait exists query replace with entity builder query by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/100
@@ -664,28 +669,28 @@
 
 ## v2.9.6-beta.19 - 2025-10-30
 
-* [New Command] Get model creatable properties for quick setup by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/88
-* [Unit Test] Config and Translator Unit Test by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/89
+* \[New Command\] Get model creatable properties for quick setup by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/88
+* \[Unit Test\] Config and Translator Unit Test by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/89
 * syntax error, unexpected token -> PHP8.3 by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/90
 * unit test file namespace update for builder by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/91
 * Application class unit test initialized by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/92
-* [Tests] Harmonize the url for windows tests by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/93
-* [Entity Builder] relationship specific column selection enhancement by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/94
+* \[Tests\] Harmonize the url for windows tests by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/93
+* \[Entity Builder\] relationship specific column selection enhancement by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/94
 
 ## v2.9.6-beta.18 - 2025-10-28
 
-* [fix] Multilevel relationship search for entity builder by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/86
-* [Entity ORM] Relationship Unit Test with SQLite by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/87
+* \[fix\] Multilevel relationship search for entity builder by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/86
+* \[Entity ORM\] Relationship Unit Test with SQLite by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/87
 
 ## v2.9.6-beta.17 - 2025-10-28
 
-* [Entity Builder] nested relationship support for relationship exists method by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/85
+* \[Entity Builder\] nested relationship support for relationship exists method by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/85
 
 ## v2.9.6-beta.16 - 2025-10-28
 
 * Entity builder count quote method updated by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/82
-* [Entity Builder] Nested relation count support by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/83
-* [Entity Builder] comment updated by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/84
+* \[Entity Builder\] Nested relation count support by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/83
+* \[Entity Builder\] comment updated by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/84
 
 ## v2.9.6-beta.15 - 2025-10-28
 
@@ -694,27 +699,27 @@
 
 ## v2.9.6-beta.14 - 2025-10-27
 
-* [Readme] Remove badges by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/76
+* \[Readme\] Remove badges by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/76
 * README.md updated by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/77
 * Fix: N+1 query issues for nested relation by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/78
-* [Entity ORM] new method embedCount() to count relational model: by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/79
+* \[Entity ORM\] new method embedCount() to count relational model: by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/79
 
 ## v2.9.6-beta.13 - 2025-10-26
 
-* [Entity Builder] aggregate trait namespace update by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/74
-* [CacheStore] Fix model serialize by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/75
+* \[Entity Builder\] aggregate trait namespace update by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/74
+* \[CacheStore\] Fix model serialize by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/75
 
 ## v2.9.6-beta.12 - 2025-10-26
 
-* [Entity Builder] aggregate function query support by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/73
+* \[Entity Builder\] aggregate function query support by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/73
 
 ## v2.9.6-beta.11 - 2025-10-25
 
-* [Tests] Add some builder tests by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/68
+* \[Tests\] Add some builder tests by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/68
 * Optimized pagination query by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/69
 * Introduce Entity Builder (Fluent Query Builder Interface) by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/70
 * Copied all the necessary function from ORM builder to Query Builder by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/71
-* [Entity Builder] Uni test: by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/72
+* \[Entity Builder\] Uni test: by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/72
 
 ## v2.9.6-beta.10 - 2025-10-23
 
@@ -726,11 +731,11 @@
 
 ## v2.9.6-beta.8 - 2025-10-23
 
-* [Console] Refactor AddColumnMigrationCommand by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/59
+* \[Console\] Refactor AddColumnMigrationCommand by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/59
 * Enhance Blueprint with additional commonly used column types by [@tareqsifat](https://github.com/tareqsifat) in https://github.com/doppar/framework/pull/56
-* [Console] Add "uri:" to --complete make:controller by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/60
-* [Database] Driver-Agnostic WHERE LIKE Implementation for Like operation by [@Sajid-al-islam](https://github.com/Sajid-al-islam) in https://github.com/doppar/framework/pull/61
-* [Builder] orPresent() and orAbsent() query builder methods for relationship existence conditions by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/62
+* \[Console\] Add "uri:" to --complete make:controller by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/60
+* \[Database\] Driver-Agnostic WHERE LIKE Implementation for Like operation by [@Sajid-al-islam](https://github.com/Sajid-al-islam) in https://github.com/doppar/framework/pull/61
+* \[Builder\] orPresent() and orAbsent() query builder methods for relationship existence conditions by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/62
 * Add Support for Passing where() and orWhere() Callbacks as Parameters by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/63
 * Builder with search() Method and Fix whereLike / orWhereLike Issues by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/64
 * Refactor ORM Namespace: Replace “Eloquent” with “Entity” for Doppar’s Official ORM Layer by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/65
@@ -747,27 +752,27 @@
 
 ## v2.9.6-beta.5 - 2025-10-20
 
-* [enhancement] old form input remove way improved by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/49
-* [Routing] rate limit option to attribute based routing: by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/51
-* [Support] Added before, after, between function in Str Service by [@Sajid-al-islam](https://github.com/Sajid-al-islam) in https://github.com/doppar/framework/pull/50
-* [Support] Added isJson function in Str Service by [@Sajid-al-islam](https://github.com/Sajid-al-islam) in https://github.com/doppar/framework/pull/53
-* [Database] Implemented PostgreSQL support  by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/52
+* \[enhancement\] old form input remove way improved by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/49
+* \[Routing\] rate limit option to attribute based routing: by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/51
+* \[Support\] Added before, after, between function in Str Service by [@Sajid-al-islam](https://github.com/Sajid-al-islam) in https://github.com/doppar/framework/pull/50
+* \[Support\] Added isJson function in Str Service by [@Sajid-al-islam](https://github.com/Sajid-al-islam) in https://github.com/doppar/framework/pull/53
+* \[Database\] Implemented PostgreSQL support  by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/52
 
 ## v2.9.6-beta.4 - 2025-10-19
 
-* [enhancement] Set proper exception message to response body by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/47
+* \[enhancement\] Set proper exception message to response body by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/47
 * route:list command to display registerd route by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/48
 
 ## v2.9.6-beta.3 - 2025-10-18
 
-* [SQLite] fix unique constraint + tests by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/43
+* \[SQLite\] fix unique constraint + tests by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/43
 * Unit testing a nested DTO object with BindPayload and Router attributes, and making the class final by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/44
-* [feat] Exclude sensitive input fields from being stored in the session by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/45
-* [feat] before-exception hook for improved exception logging by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/46
+* \[feat\] Exclude sensitive input fields from being stored in the session by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/45
+* \[feat\] before-exception hook for improved exception logging by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/46
 
 ## v2.9.6-beta.2 - 2025-10-16
 
-* [feat] update BindPayload code and add new Bind() attr:  by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/42
+* \[feat\] update BindPayload code and add new Bind() attr:  by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/42
 
 ## v2.9.6-beta.1 - 2025-10-16
 
@@ -786,29 +791,29 @@
 ### What's Changed
 
 * New command to install a package dynamically by user prompts by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/36
-* [fix] whereDateTimeBetween() function and console progress and table generation by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/37
-* [BindPayload] Introduce to bind payload attribute by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/38
-* [fix] Upsert issue resolved for SQLite and pgsql driver  by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/39
+* \[fix\] whereDateTimeBetween() function and console progress and table generation by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/37
+* \[BindPayload\] Introduce to bind payload attribute by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/38
+* \[fix\] Upsert issue resolved for SQLite and pgsql driver  by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/39
 
 **Full Changelog**: https://github.com/doppar/framework/compare/v2.9.5.6...2.9.5-beta
 
 ## v2.9.5.6 - 2025-10-15
 
 * Heartbeat remove from atomic lock: by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/26
-* [Console] Fix server:stop on Mac by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/27
+* \[Console\] Fix server:stop on Mac by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/27
 * error page design improved for dark mode and set error information in… by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/29
-* [Authenticate] Fix multiple user version verification by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/28
+* \[Authenticate\] Fix multiple user version verification by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/28
 * version check variable non-static to static by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/30
-* [ErrorHandler] Refactor with Factory & Strategy patterns by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/31
-* [Database] Add SQLite support by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/12
-* [Database] Unit test for missing method by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/33
-* [Database] Fix SQLite sqrt() error : use PHP instead of SQL by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/34
+* \[ErrorHandler\] Refactor with Factory & Strategy patterns by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/31
+* \[Database\] Add SQLite support by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/12
+* \[Database\] Unit test for missing method by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/33
+* \[Database\] Fix SQLite sqrt() error : use PHP instead of SQL by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/34
 * unit test of some model method like original attr dirty attr savemany etc by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/35
 
 ## v2.9.5.5 - 2025-10-13
 
-* [Atomic Lock] Concurrent-Safe Atomic Locks by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/24
-* [name:hello:foo] Normalize cache key format to include colon separator  by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/25
+* \[Atomic Lock\] Concurrent-Safe Atomic Locks by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/24
+* \[name:hello:foo\] Normalize cache key format to include colon separator  by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/25
 
 ## v2.9.5.4 - 2025-10-11
 
@@ -820,18 +825,18 @@
 
 ## v2.9.5.2 - 2025-10-10
 
-* [Console] Improve server:stop command by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/20
+* \[Console\] Improve server:stop command by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/20
 * attr route params path to uri and comment improved in string class: by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/21
 
 ## v2.9.5.1 - 2025-10-10
 
 * date timezone issue resolve for error page by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/19
-* [Console] Add a --complete parameter to create a working controller by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/17
+* \[Console\] Add a --complete parameter to create a working controller by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/17
 
 ## v2.9.5.0 - 2025-10-09
 
-* [Console] Add suffix Controller to each controllers by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/15
-* [Package] package update by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/16
+* \[Console\] Add suffix Controller to each controllers by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/15
+* \[Package\] package update by [@rrr63](https://github.com/rrr63) in https://github.com/doppar/framework/pull/16
 * Improve error page UI and functionality by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/18
 
 ## v2.9.4.9 - 2025-10-08
