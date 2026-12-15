@@ -418,4 +418,39 @@ class ValidationHardeningTest extends TestCase
         $this->assertTrue($second->validate());
         $this->assertSame([], $second->errors()['errors']);
     }
+
+    public function testSameAsRejectsAnArrayInTheOtherField(): void
+    {
+        $this->assertTrue($this->fails(['a' => '1', 'b' => ['1']], ['a' => 'same_as:b']));
+        $this->assertFalse($this->fails(['a' => '1', 'b' => 1], ['a' => 'same_as:b']));
+    }
+
+    public function testDateComparisonsRejectAValueThatIsNotADate(): void
+    {
+        foreach (['gte', 'lte', 'gt', 'lt'] as $rule) {
+            $this->assertTrue($this->fails(['d' => 'garbage'], ['d' => "{$rule}:today"]), $rule);
+        }
+
+        $this->assertFalse($this->fails(['d' => '2020-01-01'], ['d' => 'lte:today']));
+    }
+
+    public function testUuidAcceptsVersionsOneToEight(): void
+    {
+        $this->assertFalse($this->fails(['id' => '01890a5d-ac96-774b-bcce-b302099a8057'], ['id' => 'uuid']));
+        $this->assertTrue($this->fails(['id' => '01890a5d-ac96-974b-bcce-b302099a8057'], ['id' => 'uuid']));
+    }
+
+    public function testUniqueDoesNotPassWhenItsQueryFails(): void
+    {
+        $validator = new class (['mail' => 'x'], ['mail' => 'unique:users']) extends Sanitizer {
+            protected function recordExists(string $tableName, string $fieldName, mixed $fieldValue): bool
+            {
+                throw new \PDOException('no such column');
+            }
+        };
+
+        $this->expectException(\PDOException::class);
+
+        $validator->validate();
+    }
 }

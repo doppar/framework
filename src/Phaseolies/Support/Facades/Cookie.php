@@ -12,7 +12,7 @@ use Phaseolies\Http\Response\Cookie as BrowserCookie;
  * @method static bool store($name, $value = null, array $options = [])
  * @method static void remove(string $name, array $options = [])
  * @method static void forever(string $name, string $value, array $options = [])
- * @method static array all(bool $decodeValues = true)
+ * @method static array all()
  *
  * @see \Phaseolies\Support\CookieJar
  */
