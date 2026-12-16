@@ -7,6 +7,7 @@ use PDOException;
 use Phaseolies\Database\Contracts\Driver\DriverInterface;
 use Phaseolies\Database\Query\Builder;
 use Phaseolies\Database\Procedure\ProcedureResult;
+use Phaseolies\Database\ReservedWords;
 
 class SQLiteDriver implements DriverInterface
 {
@@ -47,7 +48,7 @@ class SQLiteDriver implements DriverInterface
     #[\Override]
     public function getTableColumns(PDO $pdo, string $table): array
     {
-        $stmt = $pdo->query("PRAGMA table_info({$table})");
+        $stmt = $pdo->query('PRAGMA table_info(' . ReservedWords::quoteTable($table, 'sqlite') . ')');
 
         return $stmt->fetchAll(PDO::FETCH_COLUMN, 1);
     }

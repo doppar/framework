@@ -67,7 +67,7 @@ class SQLiteMigrationTest extends TestCase
         $sql = $blueprint->toSql();
 
         // Assert that UNIQUE is in the column definition (without backticks in column name)
-        $this->assertStringContainsString('email TEXT UNIQUE NOT NULL', $sql);
+        $this->assertStringContainsString('`email` TEXT UNIQUE NOT NULL', $sql);
         $this->assertStringNotContainsString('name TEXT UNIQUE', $sql);
 
         // Execute the SQL to ensure it's valid
@@ -165,12 +165,12 @@ class SQLiteMigrationTest extends TestCase
         $sql = $blueprint->toSql();
 
         // All three should have UNIQUE
-        $this->assertStringContainsString('email TEXT UNIQUE NOT NULL', $sql);
-        $this->assertStringContainsString('username TEXT UNIQUE NOT NULL', $sql);
-        $this->assertStringContainsString('phone TEXT UNIQUE NOT NULL', $sql);
+        $this->assertStringContainsString('`email` TEXT UNIQUE NOT NULL', $sql);
+        $this->assertStringContainsString('`username` TEXT UNIQUE NOT NULL', $sql);
+        $this->assertStringContainsString('`phone` TEXT UNIQUE NOT NULL', $sql);
 
         // name should NOT have UNIQUE (use word boundary to avoid matching 'username')
-        $this->assertMatchesRegularExpression('/,\s*name TEXT NOT NULL\s*\)/', $sql); // name without UNIQUE
+        $this->assertMatchesRegularExpression('/,\s*`name` TEXT NOT NULL\s*\)/', $sql); // name without UNIQUE
 
         // Execute to verify it's valid SQL
         $this->pdo->exec($sql);
@@ -190,10 +190,10 @@ class SQLiteMigrationTest extends TestCase
         $sql = $blueprint->toSql();
 
         // website should have UNIQUE and NULL
-        $this->assertStringContainsString('website TEXT UNIQUE NULL', $sql);
+        $this->assertStringContainsString('`website` TEXT UNIQUE NULL', $sql);
 
         // bio should have NULL but not UNIQUE
-        $this->assertStringContainsString('bio TEXT NULL', $sql);
+        $this->assertStringContainsString('`bio` TEXT NULL', $sql);
         $this->assertStringNotContainsString('bio TEXT UNIQUE', $sql);
 
         $this->pdo->exec($sql);
@@ -213,9 +213,9 @@ class SQLiteMigrationTest extends TestCase
 
         $sql = $blueprint->toSql();
 
-        $this->assertStringContainsString('code TEXT UNIQUE NOT NULL', $sql);
-        $this->assertStringContainsString('serial_number INTEGER UNIQUE NOT NULL', $sql);
-        $this->assertStringContainsString('sku REAL UNIQUE NOT NULL', $sql);
+        $this->assertStringContainsString('`code` TEXT UNIQUE NOT NULL', $sql);
+        $this->assertStringContainsString('`serial_number` INTEGER UNIQUE NOT NULL', $sql);
+        $this->assertStringContainsString('`sku` REAL UNIQUE NOT NULL', $sql);
 
         $this->pdo->exec($sql);
     }
@@ -316,9 +316,9 @@ class SQLiteMigrationTest extends TestCase
 
         // Verify the SQL structure
         $this->assertStringStartsWith('CREATE TABLE `test_grammar`', $sql);
-        $this->assertStringContainsString('id INTEGER PRIMARY KEY', $sql);
-        $this->assertStringContainsString('unique_col TEXT UNIQUE NOT NULL', $sql);
-        $this->assertStringContainsString('normal_col TEXT NOT NULL', $sql);
+        $this->assertStringContainsString('`id` INTEGER PRIMARY KEY', $sql);
+        $this->assertStringContainsString('`unique_col` TEXT UNIQUE NOT NULL', $sql);
+        $this->assertStringContainsString('`normal_col` TEXT NOT NULL', $sql);
 
         // Verify it's valid SQL
         $this->pdo->exec($sql);
@@ -341,7 +341,7 @@ class SQLiteMigrationTest extends TestCase
         $sql = $blueprint->toSql();
 
         // Should have UNIQUE, NOT NULL, and DEFAULT
-        $this->assertStringContainsString("status TEXT UNIQUE NOT NULL DEFAULT 'active'", $sql);
+        $this->assertStringContainsString("`status` TEXT UNIQUE NOT NULL DEFAULT 'active'", $sql);
 
         $this->pdo->exec($sql);
     }
@@ -360,7 +360,7 @@ class SQLiteMigrationTest extends TestCase
         $sql = $blueprint->toSql();
 
         // unique_col should have UNIQUE in column definition
-        $this->assertStringContainsString('unique_col TEXT UNIQUE NOT NULL', $sql);
+        $this->assertStringContainsString('`unique_col` TEXT UNIQUE NOT NULL', $sql);
 
         // indexed_col should NOT have UNIQUE (index is created separately)
         $this->assertStringNotContainsString('indexed_col TEXT UNIQUE', $sql);

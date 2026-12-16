@@ -76,6 +76,28 @@ abstract class Grammar
     }
 
     /**
+     * Quote the name of a column being defined or referenced.
+     *
+     * @param string $name
+     * @return string
+     */
+    public function quoteColumn(string $name): string
+    {
+        return $this->quoteIdentifier($name);
+    }
+
+    /**
+     * Quote a table name, optionally qualified with its schema.
+     *
+     * @param string $table
+     * @return string
+     */
+    public function quoteTable(string $table): string
+    {
+        return implode('.', array_map(fn($name) => $this->quoteIdentifier($name), explode('.', $table)));
+    }
+
+    /**
      * Quote a string literal.
      *
      * @param string $value
@@ -595,6 +617,6 @@ abstract class Grammar
             $values
         );
 
-        return "CHECK ({$column} IN (" . implode(', ', $quoted) . '))';
+        return "CHECK ({$this->quoteColumn($column)} IN (" . implode(', ', $quoted) . '))';
     }
 }

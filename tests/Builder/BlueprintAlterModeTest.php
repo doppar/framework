@@ -57,7 +57,7 @@ class BlueprintAlterModeTest extends TestCase
 
         $sql = $blueprint->toSql();
 
-        $this->assertStringContainsString('ALTER TABLE `users` ADD COLUMN nickname TEXT NULL', $sql);
+        $this->assertStringContainsString('ALTER TABLE `users` ADD COLUMN `nickname` TEXT NULL', $sql);
         $this->assertStringNotContainsString('CREATE TABLE', $sql);
     }
 
@@ -70,7 +70,7 @@ class BlueprintAlterModeTest extends TestCase
 
         $sql = $blueprint->toSql();
 
-        $this->assertStringContainsString('ALTER TABLE "users" ADD COLUMN nickname VARCHAR(255) NULL', $sql);
+        $this->assertStringContainsString('ALTER TABLE "users" ADD COLUMN "nickname" VARCHAR(255) NULL', $sql);
         $this->assertStringNotContainsString('CREATE TABLE', $sql);
     }
 
@@ -83,7 +83,7 @@ class BlueprintAlterModeTest extends TestCase
 
         $sql = $blueprint->toSql();
 
-        $this->assertStringContainsString('ADD COLUMN nickname VARCHAR(255) NULL', $sql);
+        $this->assertStringContainsString('ADD COLUMN `nickname` VARCHAR(255) NULL', $sql);
         $this->assertStringNotContainsString('CREATE TABLE', $sql);
     }
 
@@ -116,7 +116,7 @@ class BlueprintAlterModeTest extends TestCase
 
         $sql = $blueprint->toSql();
 
-        $this->assertStringContainsString('AFTER id', $sql);
+        $this->assertStringContainsString('AFTER `id`', $sql);
     }
 
     public function testAlteringExistingSqliteTableAddsColumnAtDatabaseLevel(): void

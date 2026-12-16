@@ -317,7 +317,7 @@ class ColumnDefinition
     public function toSql(): string
     {
         $grammar = $this->getGrammar();
-        $sql = $this->name . ' ' . $grammar->getTypeDefinition($this);
+        $sql = $grammar->quoteColumn($this->name) . ' ' . $grammar->getTypeDefinition($this);
 
         // Add PRIMARY KEY inline when altering, or when the grammar wants it
         // there; otherwise the grammar emits a table level PRIMARY KEY clause
@@ -358,7 +358,7 @@ class ColumnDefinition
             if (!empty($this->attributes['first'])) {
                 $sql .= ' FIRST';
             } elseif (isset($this->attributes['after'])) {
-                $sql .= " AFTER {$this->attributes['after']}";
+                $sql .= ' AFTER ' . $grammar->quoteColumn($this->attributes['after']);
             }
         }
 

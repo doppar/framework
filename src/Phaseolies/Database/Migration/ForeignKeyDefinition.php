@@ -204,10 +204,12 @@ class ForeignKeyDefinition
             throw new \RuntimeException('Foreign key constraint is incomplete. Missing references or on table.');
         }
 
-        $columns = implode(', ', (array) $this->column);
-        $references = implode(', ', (array) $this->references);
+        $grammar = $this->blueprint->getGrammar();
+        $columns = implode(', ', array_map($grammar->quoteColumn(...), (array) $this->column));
+        $references = implode(', ', array_map($grammar->quoteColumn(...), (array) $this->references));
 
-        $sql = "CONSTRAINT {$this->getName()} FOREIGN KEY ({$columns}) REFERENCES {$this->on} ({$references})";
+        $sql = "CONSTRAINT {$grammar->quoteIdentifier($this->getName())} FOREIGN KEY ({$columns}) "
+            . "REFERENCES {$grammar->quoteTable($this->on)} ({$references})";
 
         if ($this->onDelete) {
             $sql .= " ON DELETE {$this->onDelete}";
@@ -228,7 +230,8 @@ class ForeignKeyDefinition
      */
     public function toSql(): string
     {
-        return "ALTER TABLE {$this->blueprint->table} ADD " . $this->toConstraintSql();
+        return 'ALTER TABLE ' . $this->blueprint->getGrammar()->quoteTable($this->blueprint->table)
+            . ' ADD ' . $this->toConstraintSql();
     }
 
     /**

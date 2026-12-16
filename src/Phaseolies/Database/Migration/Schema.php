@@ -88,7 +88,7 @@ class Schema
      */
     public function dropIfExists(string $table): void
     {
-        DB::connection($this->connection)->execute("DROP TABLE IF EXISTS {$table}");
+        DB::connection($this->connection)->execute('DROP TABLE IF EXISTS ' . $this->grammar()->quoteTable($table));
     }
 
     /**

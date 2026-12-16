@@ -44,7 +44,7 @@ trait QueryUtils
         $this->assertValidIdentifier($column2);
         $this->assertValidAlias($alias);
 
-        return $this->select("{$column1} - {$column2} as {$alias}")->get();
+        return $this->select("{$this->wrapColumn($column1)} - {$this->wrapColumn($column2)} as {$this->wrapColumn($alias)}")->get();
     }
 
     /**
@@ -117,7 +117,7 @@ trait QueryUtils
         $this->assertValidIdentifier($denominator);
         $this->assertValidAlias($alias);
 
-        return $this->selectRaw("ROUND({$numerator} / NULLIF({$denominator}, 0), {$precision}) as {$alias}")->get();
+        return $this->selectRaw("ROUND({$this->wrapColumn($numerator)} / NULLIF({$this->wrapColumn($denominator)}, 0), {$precision}) as {$this->wrapColumn($alias)}")->get();
     }
 
     /**
@@ -158,7 +158,7 @@ trait QueryUtils
     {
         $this->assertValidIdentifier($column);
 
-        return $this->whereRaw("LOWER({$column}) LIKE LOWER(?)", [$pattern]);
+        return $this->whereRaw("LOWER({$this->wrapColumn($column)}) LIKE LOWER(?)", [$pattern]);
     }
 
     /**
@@ -185,7 +185,7 @@ trait QueryUtils
             $expression = "({$expression})";
         }
 
-        $this->selectRaw("{$expression} as {$alias}");
+        $this->selectRaw("{$expression} as {$this->wrapColumn($alias)}");
 
         return $this;
     }
@@ -203,7 +203,7 @@ trait QueryUtils
         $this->assertValidIdentifier($column);
         $type = $this->normalizeOperator($type, self::PATTERN_OPERATORS, 'pattern');
 
-        return $this->whereRaw("{$column} {$type} ?", [$pattern]);
+        return $this->whereRaw("{$this->wrapColumn($column)} {$type} ?", [$pattern]);
     }
 
     /**
@@ -231,11 +231,11 @@ trait QueryUtils
         $function = $first ? 'FIRST_VALUE' : 'LAST_VALUE';
 
         return $this->selectRaw(
-            "{$function}({$column}) OVER (
-            PARTITION BY {$partitionColumn} 
-            ORDER BY {$orderColumn} 
+            "{$function}({$this->wrapColumn($column)}) OVER (
+            PARTITION BY {$this->wrapColumn($partitionColumn)} 
+            ORDER BY {$this->wrapColumn($orderColumn)} 
             ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
-        ) as {$alias}"
+        ) as {$this->wrapColumn($alias)}"
         );
     }
 
@@ -254,7 +254,7 @@ trait QueryUtils
         $this->assertValidAlias($alias);
 
         return $this->selectRaw(
-            "{$column} - LAG({$column}, 1, 0) OVER (ORDER BY {$orderColumn}) as {$alias}"
+            "{$this->wrapColumn($column)} - LAG({$this->wrapColumn($column)}, 1, 0) OVER (ORDER BY {$this->wrapColumn($orderColumn)}) as {$this->wrapColumn($alias)}"
         );
     }
 
@@ -274,7 +274,7 @@ trait QueryUtils
         $this->assertValidAlias($alias);
 
         return $this->selectRaw(
-            "AVG({$column}) OVER (ORDER BY {$orderColumn} ROWS BETWEEN ? PRECEDING AND CURRENT ROW) as {$alias}",
+            "AVG({$this->wrapColumn($column)}) OVER (ORDER BY {$this->wrapColumn($orderColumn)} ROWS BETWEEN ? PRECEDING AND CURRENT ROW) as {$this->wrapColumn($alias)}",
             [$windowSize - 1]
         );
     }

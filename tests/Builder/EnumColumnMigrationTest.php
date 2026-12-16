@@ -64,7 +64,7 @@ class EnumColumnMigrationTest extends TestCase
 
         $sql = $blueprint->toSql();
 
-        $this->assertStringContainsString("status ENUM('draft','published')", $sql);
+        $this->assertStringContainsString("`status` ENUM('draft','published')", $sql);
     }
 
     public function testPostgresEnumAddsInlineCheckConstraint(): void
@@ -77,7 +77,7 @@ class EnumColumnMigrationTest extends TestCase
         $sql = $blueprint->toSql();
 
         $this->assertStringContainsString(
-            "status TEXT CHECK (status IN ('draft', 'published'))",
+            '"status" TEXT CHECK ("status" IN (\'draft\', \'published\'))',
             $sql
         );
     }
@@ -92,7 +92,7 @@ class EnumColumnMigrationTest extends TestCase
         $sql = $blueprint->toSql();
 
         $this->assertStringContainsString(
-            "status TEXT CHECK (status IN ('draft', 'published'))",
+            "`status` TEXT CHECK (`status` IN ('draft', 'published'))",
             $sql
         );
     }

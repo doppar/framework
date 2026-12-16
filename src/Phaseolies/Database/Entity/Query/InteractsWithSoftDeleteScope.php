@@ -194,7 +194,7 @@ trait InteractsWithSoftDeleteScope
         }
 
         $qualified = $table === null
-            ? $this->tableReference() . '.' . $column
+            ? $this->wrapColumn($this->tableReference() . '.' . $column)
             : $this->quoteIdentifier("{$table}.{$column}");
 
         return $this->trashed === 'only'

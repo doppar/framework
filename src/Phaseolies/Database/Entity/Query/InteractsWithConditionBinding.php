@@ -105,7 +105,7 @@ trait InteractsWithConditionBinding
     protected function buildCondition(array $condition): array
     {
         $boolean = $condition[0] ?? 'AND';
-        $column = $condition[1] ?? '';
+        $column = $this->wrapColumn($condition[1] ?? '');
         $operator = $condition[2] ?? '';
         $value = $condition[3] ?? null;
         $extra = $condition[4] ?? null;

@@ -5,6 +5,7 @@ namespace Phaseolies\Database\Drivers;
 use PDO;
 use Pdo\Mysql;
 use Phaseolies\Database\Contracts\Driver\DriverInterface;
+use Phaseolies\Database\ReservedWords;
 
 class MySQLDriver implements DriverInterface
 {
@@ -91,7 +92,7 @@ class MySQLDriver implements DriverInterface
     #[\Override]
     public function getTableColumns(PDO $pdo, string $table): array
     {
-        $stmt = $pdo->query("DESCRIBE {$table}");
+        $stmt = $pdo->query('DESCRIBE ' . ReservedWords::quoteTable($table, 'mysql'));
 
         return $stmt->fetchAll(PDO::FETCH_COLUMN);
     }
@@ -107,7 +108,7 @@ class MySQLDriver implements DriverInterface
     public function tableExists(PDO $pdo, string $table): bool
     {
         try {
-            $result = $pdo->query("SELECT 1 FROM {$table} LIMIT 1");
+            $result = $pdo->query('SELECT 1 FROM ' . ReservedWords::quoteTable($table, 'mysql') . ' LIMIT 1');
             return $result !== false;
         } catch (\PDOException $e) {
             return false;
@@ -162,7 +163,7 @@ class MySQLDriver implements DriverInterface
         try {
             $tables = $this->getTables($pdo);
             if (!empty($tables)) {
-                $pdo->exec('DROP TABLE ' . implode(', ', $tables));
+                $pdo->exec('DROP TABLE ' . implode(', ', array_map(fn($table) => "`{$table}`", $tables)));
             }
             $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
             return count($tables);
@@ -208,10 +209,10 @@ class MySQLDriver implements DriverInterface
     public function truncate(PDO $pdo, string $table, bool $resetAutoIncrement = true): int
     {
         if ($resetAutoIncrement) {
-            return (int) $pdo->exec("TRUNCATE TABLE {$table}");
+            return (int) $pdo->exec('TRUNCATE TABLE ' . ReservedWords::quoteTable($table, 'mysql'));
         }
 
-        return (int) $pdo->exec("DELETE FROM {$table}");
+        return (int) $pdo->exec('DELETE FROM ' . ReservedWords::quoteTable($table, 'mysql'));
     }
 
     /**
@@ -224,7 +225,7 @@ class MySQLDriver implements DriverInterface
     #[\Override]
     public function dropTable(PDO $pdo, string $table): int
     {
-        return (int) $pdo->exec("DROP TABLE {$table}");
+        return (int) $pdo->exec('DROP TABLE ' . ReservedWords::quoteTable($table, 'mysql'));
     }
 
     /**
@@ -237,6 +238,6 @@ class MySQLDriver implements DriverInterface
     #[\Override]
     public function deleteAll(PDO $pdo, string $table): int
     {
-        return (int) $pdo->exec("DELETE FROM {$table}");
+        return (int) $pdo->exec('DELETE FROM ' . ReservedWords::quoteTable($table, 'mysql'));
     }
 }

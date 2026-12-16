@@ -409,7 +409,7 @@ class Database
     public function tableExists(string $table): bool
     {
         try {
-            $result = $this->getPdo()->query("SELECT 1 FROM {$table} LIMIT 1");
+            $result = $this->getPdo()->query("SELECT 1 FROM {$this->wrapTable($table)} LIMIT 1");
 
             return $result !== false;
         } catch (PDOException $e) {

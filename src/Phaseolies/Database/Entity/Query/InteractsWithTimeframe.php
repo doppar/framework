@@ -24,7 +24,7 @@ trait InteractsWithTimeframe
 
         $this->conditions[] = [
             $boolean,
-            "DATE($column)",
+            "DATE({$this->wrapColumn($column)})",
             $operator,
             $value
         ];
