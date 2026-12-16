@@ -4,6 +4,7 @@ namespace Phaseolies\Database\Drivers;
 
 use PDO;
 use Phaseolies\Database\Contracts\Driver\DriverInterface;
+use Phaseolies\Database\ReservedWords;
 
 class PostgreSQLDriver implements DriverInterface
 {
@@ -172,7 +173,7 @@ class PostgreSQLDriver implements DriverInterface
         try {
             $tables = $this->getTables($pdo);
             if (!empty($tables)) {
-                $pdo->exec('DROP TABLE ' . implode(', ', $tables) . ' CASCADE');
+                $pdo->exec('DROP TABLE ' . implode(', ', array_map(fn($table) => "\"{$table}\"", $tables)) . ' CASCADE');
             }
             $this->enableForeignKeyConstraints($pdo);
             return count($tables);
@@ -218,9 +219,9 @@ class PostgreSQLDriver implements DriverInterface
     public function truncate(PDO $pdo, string $table, bool $resetAutoIncrement = true): int
     {
         if ($resetAutoIncrement) {
-            return (int) $pdo->exec("TRUNCATE TABLE {$table} RESTART IDENTITY CASCADE");
+            return (int) $pdo->exec('TRUNCATE TABLE ' . ReservedWords::quoteTable($table, 'pgsql') . ' RESTART IDENTITY CASCADE');
         }
-        return (int) $pdo->exec("TRUNCATE TABLE {$table} CONTINUE IDENTITY CASCADE");
+        return (int) $pdo->exec('TRUNCATE TABLE ' . ReservedWords::quoteTable($table, 'pgsql') . ' CONTINUE IDENTITY CASCADE');
     }
 
     /**
@@ -233,7 +234,7 @@ class PostgreSQLDriver implements DriverInterface
     #[\Override]
     public function dropTable(PDO $pdo, string $table): int
     {
-        return (int) $pdo->exec("DROP TABLE {$table} CASCADE");
+        return (int) $pdo->exec('DROP TABLE ' . ReservedWords::quoteTable($table, 'pgsql') . ' CASCADE');
     }
 
     /**
@@ -246,7 +247,7 @@ class PostgreSQLDriver implements DriverInterface
     #[\Override]
     public function deleteAll(PDO $pdo, string $table): int
     {
-        return (int) $pdo->exec("DELETE FROM {$table}");
+        return (int) $pdo->exec('DELETE FROM ' . ReservedWords::quoteTable($table, 'pgsql'));
     }
 
     /**

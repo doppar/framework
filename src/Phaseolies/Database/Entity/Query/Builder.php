@@ -279,26 +279,27 @@ class Builder
                 $processedFields = [];
                 foreach ($this->fields as $field) {
                     if (in_array($field, $groupedFields)) {
-                        $processedFields[] = $field;
+                        $processedFields[] = $this->wrapColumn($field);
                     } elseif (strpos($field, '(') !== false) {
-                        $processedFields[] = $field;
+                        $processedFields[] = $this->wrapColumn($field);
                     } else {
-                        $processedFields[] = "MAX($field) AS $field";
+                        $wrapped = $this->wrapColumn($field);
+                        $processedFields[] = "MAX($wrapped) AS $wrapped";
                     }
                 }
                 $sql .= implode(', ', $processedFields);
             } else {
-                $sql .= implode(', ', $this->fields);
+                $sql .= implode(', ', $this->wrapColumns($this->fields));
             }
         } else {
-            $sql .= implode(', ', $this->fields);
+            $sql .= implode(', ', $this->wrapColumns($this->fields));
         }
 
-        $sql .= ' FROM ' . $this->table;
+        $sql .= ' FROM ' . $this->wrapTable($this->table);
 
         foreach ($this->joins as $join) {
-            $sql .= ' ' . strtoupper($join['type']) . ' JOIN ' . $join['table'] .
-                ' ON ' . $join['first'] . ' ' . $join['operator'] . ' ' . $join['second'];
+            $sql .= ' ' . strtoupper($join['type']) . ' JOIN ' . $this->wrapTable($join['table']) .
+                ' ON ' . $this->wrapColumn($join['first']) . ' ' . $join['operator'] . ' ' . $this->wrapColumn($join['second']);
         }
 
         [$whereSql, $bindings] = $this->buildWhereClause();
@@ -307,7 +308,7 @@ class Builder
         }
 
         if (!empty($this->groupBy)) {
-            $sql .= ' GROUP BY ' . implode(', ', $this->groupBy);
+            $sql .= ' GROUP BY ' . implode(', ', $this->wrapColumns($this->groupBy));
         }
 
         if (!empty($this->orderBy)) {
@@ -316,7 +317,7 @@ class Builder
                     return $o['expression'];
                 }
                 // Regular order by clause (array with field and direction)
-                return "$o[0] $o[1]";
+                return $this->wrapColumn($o[0]) . ' ' . $o[1];
             }, $this->orderBy);
 
             $sql .= ' ORDER BY ' . implode(', ', $orderByStrings);
@@ -411,7 +412,7 @@ class Builder
         }
 
         $columns = $this->validateInsertManyRows($rows, $chunkSize);
-        $columnsStr = implode(', ', $columns);
+        $columnsStr = implode(', ', $this->wrapColumns($columns));
         $rowPlaceholder = '(' . implode(', ', array_fill(0, count($columns), '?')) . ')';
 
         $chunks = array_chunk($rows, $chunkSize);
@@ -425,7 +426,7 @@ class Builder
 
         try {
             foreach ($chunks as $chunk) {
-                $sql = "INSERT INTO {$this->table} ({$columnsStr}) VALUES "
+                $sql = "INSERT INTO {$this->wrapTable($this->table)} ({$columnsStr}) VALUES "
                     . implode(', ', array_fill(0, count($chunk), $rowPlaceholder));
 
                 $stmt = $this->pdo->prepare($sql);
@@ -814,10 +815,10 @@ class Builder
             $this->assertValidWriteIdentifier($column);
         }
 
-        $columns = implode(', ', array_keys($attributes));
+        $columns = implode(', ', $this->wrapColumns(array_keys($attributes)));
         $values = implode(', ', array_fill(0, count($attributes), '?'));
 
-        $sql = "INSERT INTO {$this->table} ($columns) VALUES ($values)";
+        $sql = "INSERT INTO {$this->wrapTable($this->table)} ($columns) VALUES ($values)";
 
         try {
             $stmt = $this->pdo->prepare($sql);
@@ -907,7 +908,9 @@ class Builder
 
         // Build update statements with proper quoting
         $updateStatements = array_map(
-            fn($col) => "{$quoteChar}{$col}{$quoteChar} = VALUES({$quoteChar}{$col}{$quoteChar})",
+            fn($col) => "{$quoteChar}{$col}{$quoteChar} = " . ($this->getDriver() === 'mysql'
+                ? "VALUES({$quoteChar}{$col}{$quoteChar})"
+                : "EXCLUDED.{$quoteChar}{$col}{$quoteChar}"),
             $updateColumns
         );
 
@@ -965,8 +968,8 @@ class Builder
             $this->assertValidWriteIdentifier($column);
         }
 
-        $setClause = implode(', ', array_map(fn($key) => "$key = ?", array_keys($attributes)));
-        $sql = "UPDATE {$this->table} SET $setClause";
+        $setClause = implode(', ', array_map(fn($key) => "$key = ?", $this->wrapColumns(array_keys($attributes))));
+        $sql = "UPDATE {$this->wrapTable($this->table)} SET $setClause";
 
         [$whereSql, $whereBindings] = $this->buildWhereClause();
         if ($whereSql) {
@@ -990,7 +993,7 @@ class Builder
      */
     public function delete(): bool
     {
-        $sql = "DELETE FROM {$this->table}";
+        $sql = "DELETE FROM {$this->wrapTable($this->table)}";
 
         [$whereSql, $whereBindings] = $this->buildWhereClause();
         if ($whereSql) {
@@ -1034,7 +1037,7 @@ class Builder
         }
 
         $query = clone $this;
-        $query->fields = ["DISTINCT {$this->tableReference()}.{$column}"];
+        $query->fields = ["DISTINCT {$this->wrapColumn("{$this->tableReference()}.{$column}")}"];
         $query->groupBy = [];
         $query->conditions = array_values(array_filter(
             $query->conditions,
@@ -1233,14 +1236,15 @@ class Builder
             throw new \InvalidArgumentException("Amount must be positive");
         }
 
-        $sql = "UPDATE {$this->table} SET {$column} = {$column} {$operator} ?";
+        $column = $this->wrapColumn($column);
+        $sql = "UPDATE {$this->wrapTable($this->table)} SET {$column} = {$column} {$operator} ?";
         $bindings = [$amount];
 
         if (!empty($extra)) {
             $extraUpdates = [];
             foreach ($extra as $key => $value) {
                 $this->assertValidWriteIdentifier($key);
-                $extraUpdates[] = "{$key} = ?";
+                $extraUpdates[] = "{$this->wrapColumn($key)} = ?";
                 $bindings[] = $value;
             }
             $sql .= ', ' . implode(', ', $extraUpdates);

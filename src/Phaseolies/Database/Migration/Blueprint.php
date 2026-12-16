@@ -62,6 +62,16 @@ class Blueprint
     }
 
     /**
+     * Get the grammar the blueprint compiles with.
+     *
+     * @return Grammar
+     */
+    public function getGrammar(): Grammar
+    {
+        return $this->grammar;
+    }
+
+    /**
      * Create an auto-incrementing primary key column (alias for bigIncrements with primary key).
      *
      * @param string $column

@@ -70,6 +70,18 @@ class PostgreSQLGrammar extends Grammar
     }
 
     /**
+     * Quote the name of a column being defined or referenced.
+     *
+     * @param string $name
+     * @return string
+     */
+    #[\Override]
+    public function quoteColumn(string $name): string
+    {
+        return $this->quoteIdentifier(str_starts_with($name, '"') ? $name : strtolower($name));
+    }
+
+    /**
      * Compile a SQL CREATE TABLE statement
      *
      * @param string $table

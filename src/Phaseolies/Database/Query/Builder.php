@@ -4,6 +4,7 @@ namespace Phaseolies\Database\Query;
 
 use PDO;
 use Phaseolies\Database\Contracts\Driver\DriverInterface;
+use Phaseolies\Database\ReservedWords;
 
 class Builder
 {
@@ -35,8 +36,8 @@ class Builder
 
         // Fallback to direct SQL if no driver is available
         $sql = $resetAutoIncrement
-            ? "TRUNCATE TABLE {$this->table}"
-            : "DELETE FROM {$this->table}";
+            ? "TRUNCATE TABLE {$this->quotedTable()}"
+            : "DELETE FROM {$this->quotedTable()}";
 
         return (int) $this->execute($sql);
     }
@@ -51,7 +52,7 @@ class Builder
         if ($this->driver) {
             return $this->driver->deleteAll($this->pdo, $this->table);
         }
-        return (int) $this->execute("DELETE FROM {$this->table}");
+        return (int) $this->execute("DELETE FROM {$this->quotedTable()}");
     }
 
     /**
@@ -64,7 +65,7 @@ class Builder
         if ($this->driver) {
             return $this->driver->dropTable($this->pdo, $this->table);
         }
-        return (int) $this->execute("DROP TABLE {$this->table}");
+        return (int) $this->execute("DROP TABLE {$this->quotedTable()}");
     }
 
     /**
@@ -79,11 +80,21 @@ class Builder
         }
 
         try {
-            $result = $this->pdo->query("SELECT 1 FROM {$this->table} LIMIT 1");
+            $result = $this->pdo->query("SELECT 1 FROM {$this->quotedTable()} LIMIT 1");
             return $result !== false;
         } catch (\PDOException $e) {
             return false;
         }
+    }
+
+    /**
+     * Get the table name, quoted where it uses a reserved word
+     *
+     * @return string
+     */
+    protected function quotedTable(): string
+    {
+        return ReservedWords::quoteTable($this->table, $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
     }
 
     /**

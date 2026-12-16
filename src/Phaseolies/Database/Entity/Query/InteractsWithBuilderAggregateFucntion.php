@@ -31,7 +31,7 @@ trait InteractsWithBuilderAggregateFucntion
     {
         $this->assertValidIdentifier($column);
 
-        return $this->runAggregate("SUM({$column})");
+        return $this->runAggregate("SUM({$this->wrapColumn($column)})");
     }
 
     /**
@@ -44,7 +44,7 @@ trait InteractsWithBuilderAggregateFucntion
     {
         $this->assertValidIdentifier($column);
 
-        return $this->runAggregate("AVG({$column})");
+        return $this->runAggregate("AVG({$this->wrapColumn($column)})");
     }
 
     /**
@@ -57,7 +57,7 @@ trait InteractsWithBuilderAggregateFucntion
     {
         $this->assertValidIdentifier($column);
 
-        return $this->runAggregate("MIN({$column})");
+        return $this->runAggregate("MIN({$this->wrapColumn($column)})");
     }
 
     /**
@@ -70,7 +70,7 @@ trait InteractsWithBuilderAggregateFucntion
     {
         $this->assertValidIdentifier($column);
 
-        return $this->runAggregate("MAX({$column})");
+        return $this->runAggregate("MAX({$this->wrapColumn($column)})");
     }
 
     /**

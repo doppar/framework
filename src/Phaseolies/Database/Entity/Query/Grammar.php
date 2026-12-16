@@ -2,6 +2,8 @@
 
 namespace Phaseolies\Database\Entity\Query;
 
+use Phaseolies\Database\ReservedWords;
+
 trait Grammar
 {
     /**
@@ -424,7 +426,7 @@ trait Grammar
 
         // Each key is bound as a parameter; intermediate steps use -> (jsonb),
         // and only the final step of a string comparison uses ->> (text).
-        $jsonAccess = $column . '::jsonb';
+        $jsonAccess = $this->wrapColumn($column) . '::jsonb';
 
         foreach ($keys as $index => $key) {
             $arrow = ($index === $last && is_string($value)) ? '->>' : '->';
@@ -455,19 +457,19 @@ trait Grammar
         if (is_bool($value)) {
             // For boolean values, compare directly
             return [
-                "json_extract({$column}, ?) = ?",
+                "json_extract({$this->wrapColumn($column)}, ?) = ?",
                 [$path, $value ? 1 : 0]
             ];
         } elseif (is_string($value)) {
             // For string values, don't JSON encode - use the raw string
             return [
-                "json_extract({$column}, ?) = ?",
+                "json_extract({$this->wrapColumn($column)}, ?) = ?",
                 [$path, $value]
             ];
         } else {
             // For other values (numbers, null), use as-is
             return [
-                "json_extract({$column}, ?) = ?",
+                "json_extract({$this->wrapColumn($column)}, ?) = ?",
                 [$path, $value]
             ];
         }
@@ -494,6 +496,8 @@ trait Grammar
      */
     public function month(string $column): string
     {
+        $column = $this->wrapColumn($column);
+
         return match ($this->getDriver()) {
             'mysql' => "MONTH({$column})",
             'pgsql' => "EXTRACT(MONTH FROM {$column})",
@@ -510,6 +514,8 @@ trait Grammar
      */
     public function year(string $column): string
     {
+        $column = $this->wrapColumn($column);
+
         return match ($this->getDriver()) {
             'mysql' => "YEAR({$column})",
             'pgsql' => "EXTRACT(YEAR FROM {$column})",
@@ -526,6 +532,8 @@ trait Grammar
      */
     public function day(string $column): string
     {
+        $column = $this->wrapColumn($column);
+
         return match ($this->getDriver()) {
             'mysql' => "DAY({$column})",
             'pgsql' => "EXTRACT(DAY FROM {$column})",
@@ -543,6 +551,8 @@ trait Grammar
      */
     public function datePart(string $column, string $part): string
     {
+        $column = $this->wrapColumn($column);
+
         return match ($this->getDriver()) {
             'mysql' => match ($part) {
                 'month' => "MONTH({$column})",
@@ -579,6 +589,8 @@ trait Grammar
      */
     public function time(string $column): string
     {
+        $column = $this->wrapColumn($column);
+
         return match ($this->getDriver()) {
             'mysql' => "TIME({$column})",
             'pgsql' => "{$column}::time",
@@ -595,6 +607,8 @@ trait Grammar
      */
     public function hour(string $column): string
     {
+        $column = $this->wrapColumn($column);
+
         return match ($this->getDriver()) {
             'mysql' => "HOUR({$column})",
             'pgsql' => "EXTRACT(HOUR FROM {$column})",
@@ -611,6 +625,8 @@ trait Grammar
      */
     public function minute(string $column): string
     {
+        $column = $this->wrapColumn($column);
+
         return match ($this->getDriver()) {
             'mysql' => "MINUTE({$column})",
             'pgsql' => "EXTRACT(MINUTE FROM {$column})",
@@ -627,6 +643,8 @@ trait Grammar
      */
     public function second(string $column): string
     {
+        $column = $this->wrapColumn($column);
+
         return match ($this->getDriver()) {
             'mysql' => "SECOND({$column})",
             'pgsql' => "EXTRACT(SECOND FROM {$column})",
@@ -644,6 +662,8 @@ trait Grammar
      */
     public function timePart(string $column, string $part): string
     {
+        $column = $this->wrapColumn($column);
+
         return match ($this->getDriver()) {
             'mysql' => match ($part) {
                 'hour' => "HOUR({$column})",
@@ -676,6 +696,8 @@ trait Grammar
      */
     public function date(string $column): string
     {
+        $column = $this->wrapColumn($column);
+
         return match ($this->getDriver()) {
             'mysql' => "DATE({$column})",
             'pgsql' => "DATE({$column})",
@@ -693,6 +715,7 @@ trait Grammar
     public function getStandardDeviation(string $column): string
     {
         $this->assertValidIdentifier($column);
+        $column = $this->wrapColumn($column);
 
         return match ($this->getDriver()) {
             'mysql', 'pgsql' => "STDDEV({$column})",
@@ -722,6 +745,7 @@ trait Grammar
     protected function getGroupConcatExpression(string $column, string $separator = ','): string
     {
         $this->assertValidIdentifier($column);
+        $column = $this->wrapColumn($column);
 
         // The separator sits inside a string literal. Quotes or backslashes
         // (an escape character on MySQL) would let it break out of it.
@@ -748,6 +772,7 @@ trait Grammar
     public function getVarianceExpression(string $column): string
     {
         $this->assertValidIdentifier($column);
+        $column = $this->wrapColumn($column);
 
         return match ($this->getDriver()) {
             'mysql', 'pgsql' => "VARIANCE({$column})",
@@ -982,6 +1007,41 @@ trait Grammar
         $globPattern = str_replace('_', '?', $globPattern);
 
         return $globPattern;
+    }
+
+    /**
+     * Quote a column reference where it uses a reserved word
+     *
+     * @param string $column
+     * @return string
+     */
+    protected function wrapColumn(string $column): string
+    {
+        return ReservedWords::quoteColumn($column, $this->getDriver());
+    }
+
+    /**
+     * Quote a list of columns where they use reserved words
+     *
+     * @param array $columns
+     * @return array
+     */
+    protected function wrapColumns(array $columns): array
+    {
+        $driver = $this->getDriver();
+
+        return array_map(fn($column) => ReservedWords::quoteColumn((string) $column, $driver), $columns);
+    }
+
+    /**
+     * Quote a table name where it uses a reserved word
+     *
+     * @param string $table
+     * @return string
+     */
+    protected function wrapTable(string $table): string
+    {
+        return ReservedWords::quoteTable($table, $this->getDriver());
     }
 
     /**

@@ -228,9 +228,9 @@ class MigrationFeaturesTest extends TestCase
             $table->foreignId('author_id')->constrained('people', 'pk')->nullOnDelete();
         });
 
-        $this->assertStringContainsString('FOREIGN KEY (category_id) REFERENCES categories (id)', $sql);
-        $this->assertStringContainsString('FOREIGN KEY (address_id) REFERENCES addresses (id)', $sql);
-        $this->assertStringContainsString('FOREIGN KEY (author_id) REFERENCES people (pk) ON DELETE SET NULL', $sql);
+        $this->assertStringContainsString('FOREIGN KEY (`category_id`) REFERENCES `categories` (`id`)', $sql);
+        $this->assertStringContainsString('FOREIGN KEY (`address_id`) REFERENCES `addresses` (`id`)', $sql);
+        $this->assertStringContainsString('FOREIGN KEY (`author_id`) REFERENCES `people` (`pk`) ON DELETE SET NULL', $sql);
     }
 
     public function testCompositeForeignKey(): void
@@ -242,7 +242,7 @@ class MigrationFeaturesTest extends TestCase
         });
 
         $this->assertStringContainsString(
-            'ALTER TABLE posts ADD CONSTRAINT fk_custom FOREIGN KEY (a, b) REFERENCES other (x, y)',
+            'ALTER TABLE `posts` ADD CONSTRAINT `fk_custom` FOREIGN KEY (`a`, `b`) REFERENCES `other` (`x`, `y`)',
             $sql
         );
     }
@@ -270,14 +270,14 @@ class MigrationFeaturesTest extends TestCase
             $table->smallIncrements('small_id');
         });
 
-        $this->assertStringContainsString("votes INT UNSIGNED NOT NULL COMMENT 'it''s'", $sql);
+        $this->assertStringContainsString("`votes` INT UNSIGNED NOT NULL COMMENT 'it''s'", $sql);
         $this->assertStringContainsString(
-            'seen_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP',
+            '`seen_at` TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP',
             $sql
         );
-        $this->assertStringContainsString('code VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL', $sql);
-        $this->assertStringContainsString('double_votes INT GENERATED ALWAYS AS (votes * 2) STORED NOT NULL', $sql);
-        $this->assertStringContainsString('secret VARCHAR(255) NULL INVISIBLE', $sql);
+        $this->assertStringContainsString('`code` VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL', $sql);
+        $this->assertStringContainsString('`double_votes` INT GENERATED ALWAYS AS (votes * 2) STORED NOT NULL', $sql);
+        $this->assertStringContainsString('`secret` VARCHAR(255) NULL INVISIBLE', $sql);
         $this->assertStringContainsString('`small_id` SMALLINT UNSIGNED NOT NULL AUTO_INCREMENT', $sql);
     }
 
@@ -301,8 +301,8 @@ class MigrationFeaturesTest extends TestCase
             $table->string('slug')->first();
         }, false);
 
-        $this->assertStringContainsString('ALTER TABLE `posts` MODIFY COLUMN title VARCHAR(100) NULL', $sql);
-        $this->assertStringContainsString('ADD COLUMN slug VARCHAR(255) NOT NULL FIRST', $sql);
+        $this->assertStringContainsString('ALTER TABLE `posts` MODIFY COLUMN `title` VARCHAR(100) NULL', $sql);
+        $this->assertStringContainsString('ADD COLUMN `slug` VARCHAR(255) NOT NULL FIRST', $sql);
     }
 
     public function testMysqlIndexTypesAndDrops(): void
@@ -349,8 +349,8 @@ class MigrationFeaturesTest extends TestCase
     {
         $sql = $this->sql('mysql', fn(Blueprint $t) => $t->morphs('taggable'));
 
-        $this->assertStringContainsString('taggable_type VARCHAR(255) NOT NULL', $sql);
-        $this->assertStringContainsString('taggable_id BIGINT UNSIGNED NOT NULL', $sql);
+        $this->assertStringContainsString('`taggable_type` VARCHAR(255) NOT NULL', $sql);
+        $this->assertStringContainsString('`taggable_id` BIGINT UNSIGNED NOT NULL', $sql);
         $this->assertStringContainsString(
             'CREATE INDEX `idx_posts_taggable_type_taggable_id` ON `posts` (`taggable_type`, `taggable_id`)',
             $sql
@@ -417,7 +417,7 @@ class MigrationFeaturesTest extends TestCase
         });
 
         $this->assertStringContainsString('"id" SERIAL NOT NULL', $sql);
-        $this->assertStringContainsString('seq SERIAL NOT NULL', $sql);
+        $this->assertStringContainsString('"seq" SERIAL NOT NULL', $sql);
         $this->assertStringContainsString('COMMENT ON COLUMN "posts"."title" IS \'Headline\'', $sql);
         $this->assertStringContainsString('COMMENT ON TABLE "posts" IS \'Posts\'', $sql);
         $this->assertStringContainsString("USING GIN (to_tsvector('english', coalesce(\"title\", '')))", $sql);
@@ -433,8 +433,8 @@ class MigrationFeaturesTest extends TestCase
             $table->string('name')->collation('en_US');
         });
 
-        $this->assertStringContainsString('seen_at TIMESTAMPTZ(6) NOT NULL', $sql);
-        $this->assertStringContainsString('name VARCHAR(255) COLLATE "en_US" NOT NULL', $sql);
+        $this->assertStringContainsString('"seen_at" TIMESTAMPTZ(6) NOT NULL', $sql);
+        $this->assertStringContainsString('"name" VARCHAR(255) COLLATE "en_US" NOT NULL', $sql);
     }
 
     // --------------------------------------------------------------- misc

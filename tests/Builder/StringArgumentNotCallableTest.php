@@ -42,6 +42,7 @@ class StringArgumentNotCallableTest extends TestCase
     public function testWhereOnColumnNamedLikePhpFunctionIsACondition(string $column): void
     {
         $sql = $this->entityBuilder()->where($column, 'x')->orWhere($column, '!=', 'y')->toSql();
+        $column = in_array($column, ['key', 'range'], true) ? "`{$column}`" : $column;
 
         $this->assertStringContainsString("{$column} = ?", $sql);
         $this->assertStringContainsString("OR {$column} != ?", $sql);
@@ -51,6 +52,7 @@ class StringArgumentNotCallableTest extends TestCase
     public function testQueryBuilderWhereOnColumnNamedLikePhpFunctionIsACondition(string $column): void
     {
         $sql = $this->queryBuilder()->where($column, 'x')->orWhere($column, 'y')->toSql();
+        $column = in_array($column, ['key', 'range'], true) ? "`{$column}`" : $column;
 
         $this->assertStringContainsString("{$column} = ?", $sql);
         $this->assertStringContainsString("OR {$column} = ?", $sql);
