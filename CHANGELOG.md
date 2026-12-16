@@ -1,5 +1,10 @@
 # Release Notes
 
+## v4.11.2 - 2026-12-16
+
+* Quote reserved words in migrations and queries, fix PostgreSQL upsert by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/433
+* Prevent mass-assigned primary keys from overwriting other rows by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/434
+
 ## v4.11.1 - 2026-12-15
 
 * Rebuild the route cache from the route files in route:cache by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/430
