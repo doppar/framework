@@ -121,4 +121,11 @@ class UserArrayModel
     {
         return 'id';
     }
+
+    public function getAttributes(): array
+    {
+        return get_object_vars($this);
+    }
+
+    public function setOriginalAttributes(array $attributes): void {}
 }
