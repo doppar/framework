@@ -103,7 +103,7 @@ trait InteractsWithSoftDeletes
 
             $result = $this->newQuery()
                 ->withoutSoftDeleteScope()
-                ->where($this->primaryKey, $this->attributes[$this->primaryKey])
+                ->where($this->primaryKey, $this->getStoredKey())
                 ->writeSoftDeleteState(null, $now);
 
             if ($result) {
@@ -131,7 +131,7 @@ trait InteractsWithSoftDeletes
 
         $result = $this->newQuery()
             ->withoutSoftDeleteScope()
-            ->where($this->primaryKey, $this->attributes[$this->primaryKey])
+            ->where($this->primaryKey, $this->getStoredKey())
             ->writeSoftDeleteState($now, $now);
 
         if ($result) {

@@ -1170,6 +1170,7 @@ class Builder
 
             while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
                 $model = new $this->modelClass($row);
+                $model->setOriginalAttributes($model->getAttributes());
 
                 if ($this->withoutHooks) {
                     $model->withoutHook();
@@ -2309,6 +2310,7 @@ class Builder
             }
 
             $model = new $this->modelClass($result);
+            $model->setOriginalAttributes($model->getAttributes());
 
             if ($this->withoutHooks) {
                 $model->withoutHook();
@@ -2901,6 +2903,7 @@ class Builder
             // Convert results to model instances
             $models = array_map(function ($item) {
                 $model = new $this->modelClass($item);
+                $model->setOriginalAttributes($model->getAttributes());
 
                 if ($this->withoutHooks) {
                     $model->withoutHook();

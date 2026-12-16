@@ -152,10 +152,11 @@ trait InteractsWithModelQueryProcessing
         $dateTime = now();
 
         try {
-            $isUpdatable = isset($this->attributes[$this->primaryKey]);
+            $storedKey = $this->originalAttributes[$this->primaryKey] ?? null;
 
-            if ($isUpdatable) {
+            if ($storedKey !== null) {
                 $this->assertCreatableIsDefined();
+                $this->discardUncreatableKey();
 
                 if (! $this->hooksSuppressed && $this->fireBeforeHooks('updated') === false) {
                     return false;
@@ -178,7 +179,7 @@ trait InteractsWithModelQueryProcessing
 
                 $response = $this->newQuery()
                     ->withoutSoftDeleteScope()
-                    ->where($this->primaryKey, $this->attributes[$this->primaryKey])
+                    ->where($this->primaryKey, $storedKey)
                     ->update($dirtyAttributes);
 
                 if ($response) {
@@ -197,12 +198,20 @@ trait InteractsWithModelQueryProcessing
                 return $response;
             }
 
+            $givenKey = $this->attributes[$this->primaryKey] ?? null;
+
             if (! $this->hooksSuppressed && $this->fireBeforeHooks('created') === false) {
                 return false;
             }
 
             $this->pruneNonColumnAttributes();
             $attributes = $this->getCreatableAttributes();
+
+            $hookKey = $this->attributes[$this->primaryKey] ?? null;
+
+            if ($hookKey !== null && $hookKey !== $givenKey) {
+                $attributes[$this->primaryKey] = $hookKey;
+            }
 
             if ($this->timeStamps) {
                 $attributes['created_at'] = $dateTime;
@@ -426,6 +435,28 @@ trait InteractsWithModelQueryProcessing
     }
 
     /**
+     * Get the primary key of the row this model was read from.
+     *
+     * @return mixed
+     */
+    protected function getStoredKey(): mixed
+    {
+        return $this->originalAttributes[$this->primaryKey] ?? $this->attributes[$this->primaryKey] ?? null;
+    }
+
+    /**
+     * Put back the stored primary key when it was changed but is not creatable.
+     *
+     * @return void
+     */
+    protected function discardUncreatableKey(): void
+    {
+        if (!$this->isCreatable($this->primaryKey)) {
+            $this->attributes[$this->primaryKey] = $this->getStoredKey();
+        }
+    }
+
+    /**
      * Ensure the model declares a $creatable whitelist before it is persisted.
      *
      * @return void
@@ -477,13 +508,16 @@ trait InteractsWithModelQueryProcessing
      */
     public function update(array $attributes): bool
     {
-        if (!isset($this->attributes[$this->primaryKey])) {
+        $storedKey = $this->getStoredKey();
+
+        if ($storedKey === null) {
             $this->hooksSuppressed = false;
 
             return false;
         }
 
         $this->assertCreatableIsDefined();
+        $this->discardUncreatableKey();
 
         $attributes = array_intersect_key($attributes, array_flip($this->creatable));
 
@@ -513,7 +547,7 @@ trait InteractsWithModelQueryProcessing
         try {
             $result = $this->newQuery()
                 ->withoutSoftDeleteScope()
-                ->where($this->primaryKey, $this->attributes[$this->primaryKey])
+                ->where($this->primaryKey, $storedKey)
                 ->update($dirty);
 
             if ($result) {

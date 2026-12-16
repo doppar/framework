@@ -180,8 +180,12 @@ abstract class Model implements Jsonable, \ArrayAccess, \JsonSerializable, \Stri
             $bootInit[$class] = true;
         }
 
-        $this->fill($attributes);
+        foreach ($attributes as $key => $value) {
+            $this->setAttribute($key, $value);
+        }
+
         $this->originalAttributes = $this->attributes;
+        $this->originalAttributes[$this->primaryKey] = null;
 
         if (!isset($this->table)) {
             $this->table = $this->getTable();
@@ -592,12 +596,17 @@ abstract class Model implements Jsonable, \ArrayAccess, \JsonSerializable, \Stri
     /**
      * Mass-assign attributes to the model.
      *
+     *
      * @param array $attributes
      * @return void
      */
     public function fill(array $attributes): void
     {
         foreach ($attributes as $key => $value) {
+            if ((string) $key === $this->primaryKey && !$this->isCreatable($this->primaryKey)) {
+                continue;
+            }
+
             $this->setAttribute($key, $value);
         }
     }
@@ -833,7 +842,7 @@ abstract class Model implements Jsonable, \ArrayAccess, \JsonSerializable, \Stri
             } else {
                 $query = $this->newQuery()
                     ->withoutSoftDeleteScope()
-                    ->where($this->primaryKey, $this->attributes[$this->primaryKey]);
+                    ->where($this->primaryKey, $this->getStoredKey());
 
                 $result = $this->usesSoftDeletes() ? $query->forceDelete() : $query->delete();
             }
@@ -1393,7 +1402,7 @@ abstract class Model implements Jsonable, \ArrayAccess, \JsonSerializable, \Stri
     {
         $result = $this->newQuery()
             ->withoutSoftDeleteScope()
-            ->where($this->getKeyName(), '=', $this->getKey())
+            ->where($this->getKeyName(), '=', $this->getStoredKey())
             ->increment($column, $amount, $extra);
 
         // Refresh model attributes if update was successful
@@ -1419,7 +1428,7 @@ abstract class Model implements Jsonable, \ArrayAccess, \JsonSerializable, \Stri
     {
         $result = $this->newQuery()
             ->withoutSoftDeleteScope()
-            ->where($this->getKeyName(), '=', $this->getKey())
+            ->where($this->getKeyName(), '=', $this->getStoredKey())
             ->decrement($column, $amount, $extra);
 
         // Refresh model attributes if update was successful

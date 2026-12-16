@@ -469,27 +469,9 @@ parameters:
 			path: src/Phaseolies/Database/Drivers/SQLiteDriver.php
 
 		-
-			message: '#^Access to an undefined property \$this\(Phaseolies\\Database\\Entity\\Builder\)\:\:\$originalAttributes\.$#'
-			identifier: property.notFound
-			count: 1
-			path: src/Phaseolies/Database/Entity/Builder.php
-
-		-
-			message: '#^Access to an undefined property \$this\(Phaseolies\\Database\\Entity\\Builder\)\:\:\$primaryKey\.$#'
-			identifier: property.notFound
-			count: 2
-			path: src/Phaseolies/Database/Entity/Builder.php
-
-		-
-			message: '#^Access to an undefined property \$this\(Phaseolies\\Database\\Entity\\Builder\)\:\:\$timeStamps\.$#'
-			identifier: property.notFound
-			count: 1
-			path: src/Phaseolies/Database/Entity/Builder.php
-
-		-
 			message: '#^Access to an undefined property Phaseolies\\Database\\Entity\\Builder\:\:\$attributes\.$#'
 			identifier: property.notFound
-			count: 5
+			count: 7
 			path: src/Phaseolies/Database/Entity/Builder.php
 
 		-
@@ -507,7 +489,7 @@ parameters:
 		-
 			message: '#^Access to an undefined property Phaseolies\\Database\\Entity\\Builder\:\:\$originalAttributes\.$#'
 			identifier: property.notFound
-			count: 4
+			count: 5
 			path: src/Phaseolies/Database/Entity/Builder.php
 
 		-
@@ -519,7 +501,7 @@ parameters:
 		-
 			message: '#^Access to an undefined property Phaseolies\\Database\\Entity\\Builder\:\:\$primaryKey\.$#'
 			identifier: property.notFound
-			count: 5
+			count: 13
 			path: src/Phaseolies/Database/Entity/Builder.php
 
 		-
@@ -531,35 +513,23 @@ parameters:
 		-
 			message: '#^Access to an undefined property Phaseolies\\Database\\Entity\\Builder\:\:\$timeStamps\.$#'
 			identifier: property.notFound
-			count: 2
+			count: 3
 			path: src/Phaseolies/Database/Entity/Builder.php
 
 		-
-			message: '#^Call to an undefined method \$this\(Phaseolies\\Database\\Entity\\Builder\)\:\:fireAfterHooks\(\)\.$#'
+			message: '#^Call to an undefined method Phaseolies\\Database\\Entity\\Builder\:\:firePropertyWatches\(\)\.$#'
 			identifier: method.notFound
 			count: 1
 			path: src/Phaseolies/Database/Entity/Builder.php
 
 		-
-			message: '#^Call to an undefined method \$this\(Phaseolies\\Database\\Entity\\Builder\)\:\:fireBeforeHooks\(\)\.$#'
+			message: '#^Call to an undefined method Phaseolies\\Database\\Entity\\Builder\:\:isCreatable\(\)\.$#'
 			identifier: method.notFound
 			count: 1
 			path: src/Phaseolies/Database/Entity/Builder.php
 
 		-
-			message: '#^Call to an undefined method \$this\(Phaseolies\\Database\\Entity\\Builder\)\:\:firePropertyWatches\(\)\.$#'
-			identifier: method.notFound
-			count: 1
-			path: src/Phaseolies/Database/Entity/Builder.php
-
-		-
-			message: '#^Call to an undefined method \$this\(Phaseolies\\Database\\Entity\\Builder\)\:\:newQuery\(\)\.$#'
-			identifier: method.notFound
-			count: 1
-			path: src/Phaseolies/Database/Entity/Builder.php
-
-		-
-			message: '#^Call to an undefined method \$this\(Phaseolies\\Database\\Entity\\Builder\)\:\:pruneNonColumnDirtyAttributes\(\)\.$#'
+			message: '#^Call to an undefined method Phaseolies\\Database\\Entity\\Builder\:\:pruneNonColumnDirtyAttributes\(\)\.$#'
 			identifier: method.notFound
 			count: 2
 			path: src/Phaseolies/Database/Entity/Builder.php
@@ -573,13 +543,13 @@ parameters:
 		-
 			message: '#^Call to an undefined method Phaseolies\\Database\\Entity\\Builder\:\:fireAfterHooks\(\)\.$#'
 			identifier: method.notFound
-			count: 1
+			count: 2
 			path: src/Phaseolies/Database/Entity/Builder.php
 
 		-
 			message: '#^Call to an undefined method Phaseolies\\Database\\Entity\\Builder\:\:fireBeforeHooks\(\)\.$#'
 			identifier: method.notFound
-			count: 1
+			count: 2
 			path: src/Phaseolies/Database/Entity/Builder.php
 
 		-
@@ -591,7 +561,7 @@ parameters:
 		-
 			message: '#^Call to an undefined method Phaseolies\\Database\\Entity\\Builder\:\:newQuery\(\)\.$#'
 			identifier: method.notFound
-			count: 1
+			count: 2
 			path: src/Phaseolies/Database/Entity/Builder.php
 
 		-
