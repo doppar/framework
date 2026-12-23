@@ -1395,7 +1395,13 @@ parameters:
 		-
 			message: '#^Call to method getIO\(\) on an unknown class Composer\\Script\\Event\.$#'
 			identifier: class.notFound
-			count: 1
+			count: 2
+			path: src/Phaseolies/Installer.php
+
+		-
+			message: '#^Parameter \$event of method Phaseolies\\Installer\:\:postAutoloadDump\(\) has invalid type Composer\\Script\\Event\.$#'
+			identifier: class.notFound
+			count: 2
 			path: src/Phaseolies/Installer.php
 
 		-

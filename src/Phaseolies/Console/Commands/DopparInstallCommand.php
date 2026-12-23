@@ -4,6 +4,7 @@ namespace Phaseolies\Console\Commands;
 
 use Phaseolies\Application;
 use Phaseolies\Console\Schedule\Command;
+use Phaseolies\Launchers\PackageManifest;
 use Symfony\Component\Process\Process;
 
 class DopparInstallCommand extends Command
@@ -67,7 +68,12 @@ class DopparInstallCommand extends Command
         }
 
         $this->info('Foyer installed successfully.');
-        $this->line('Add \Doppar\Foyer\FoyerLauncher::class to the launchers in runtime/config/app.php, then run: php pool auth:install');
+
+        if (!(new PackageManifest(base_path()))->discovers('Doppar\Foyer\FoyerLauncher')) {
+            $this->line('Add \Doppar\Foyer\FoyerLauncher::class to the launchers in runtime/config/app.php.');
+        }
+
+        $this->line('Now run: php pool auth:install');
     }
 
     /**

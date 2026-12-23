@@ -17,6 +17,7 @@ use Phaseolies\Support\Router;
 use Phaseolies\Support\Session;
 use Phaseolies\Console\Console;
 use Tests\Application\Mock\Providers\GhostableTestProvider;
+use Tests\Application\Mock\Providers\ReplacingGhostTestProvider;
 use PHPUnit\Framework\TestCase;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use Phaseolies\Support\StringService;
@@ -298,6 +299,66 @@ final class ApplicationTest extends TestCase
 
         $this->assertSame('ghost-value', $this->app->make('ghost.service'));
         $this->assertSame(1, GhostableTestProvider::$registerCount);
+    }
+
+    public function testServicesBoundAfterAGhostProviderKeepPrecedenceWhenItLoads(): void
+    {
+        $this->setProtectedProperty($this->app, 'isRunningInConsole', false);
+        $this->setProtectedProperty($this->app, 'providersBooted', true);
+        $this->callProtectedMethod($this->app, 'registerProviders', [[GhostableTestProvider::class]]);
+
+        $this->app->singleton('ghost.service', fn() => 'app-value');
+
+        $this->assertSame('app-value', $this->app->make('ghost.alias'));
+        $this->assertSame('app-value', $this->app->make('ghost.service'));
+        $this->assertSame('booted', $this->app->make('ghost.booted'));
+    }
+
+    public function testAnAliasNameBoundAfterAGhostProviderKeepsPrecedence(): void
+    {
+        $this->setProtectedProperty($this->app, 'isRunningInConsole', false);
+        $this->setProtectedProperty($this->app, 'providersBooted', true);
+        $this->callProtectedMethod($this->app, 'registerProviders', [[GhostableTestProvider::class]]);
+
+        $this->app->singleton('ghost.alias', fn() => 'app-value');
+
+        $this->assertSame('ghost-value', $this->app->make('ghost.service'));
+        $this->assertSame('app-value', $this->app->make('ghost.alias'));
+    }
+
+    public function testAGhostProviderReplacesServicesBoundBeforeIt(): void
+    {
+        $this->setProtectedProperty($this->app, 'isRunningInConsole', false);
+        $this->setProtectedProperty($this->app, 'providersBooted', true);
+        $this->app->singleton('ghost.service', fn() => 'core-value');
+        $this->callProtectedMethod($this->app, 'registerProviders', [[GhostableTestProvider::class]]);
+
+        $this->assertSame('ghost-value', $this->app->make('ghost.alias'));
+    }
+
+    public function testALaterGhostProviderReplacesTheServiceOfAnEarlierOne(): void
+    {
+        $this->setProtectedProperty($this->app, 'isRunningInConsole', false);
+        $this->setProtectedProperty($this->app, 'providersBooted', true);
+        $this->callProtectedMethod($this->app, 'registerProviders', [[
+            GhostableTestProvider::class,
+            ReplacingGhostTestProvider::class,
+        ]]);
+
+        $this->assertSame('replaced-value', $this->app->make('ghost.alias'));
+    }
+
+    public function testDiscoveredLaunchersSkipTheOnesTheApplicationLists(): void
+    {
+        mkdir($this->tempBasePath . '/vendor/composer', 0755, true);
+        file_put_contents($this->tempBasePath . '/vendor/composer/installed.json', json_encode(['packages' => [
+            ['name' => 'acme/a', 'extra' => ['doppar' => ['launchers' => ['Acme\\A']]]],
+            ['name' => 'acme/b', 'extra' => ['doppar' => ['launchers' => ['Acme\\B']]]],
+        ]]));
+
+        $launchers = $this->callProtectedMethod($this->app, 'discoverLaunchers', [['\\Acme\\B', 'App\\AppLauncher']]);
+
+        $this->assertSame(['Acme\\A'], array_values($launchers));
     }
 
     public function testGhostableProvidersRemainEagerInConsole(): void

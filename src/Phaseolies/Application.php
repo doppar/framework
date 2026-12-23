@@ -5,6 +5,7 @@ namespace Phaseolies;
 use Phaseolies\Auth\ActorManager;
 use Phaseolies\Support\Router;
 use Phaseolies\Launchers\GhostableLauncher;
+use Phaseolies\Launchers\PackageManifest;
 use Phaseolies\Launchers\ServiceLauncher;
 use Phaseolies\Http\DispatchResult;
 use Phaseolies\Http\Response;
@@ -141,6 +142,13 @@ class Application extends Container
      * @var array<class-string<ServiceLauncher>, ServiceLauncher>
      */
     protected array $ghostProviders = [];
+
+    /**
+     * The services that were bound when each ghost provider was queued.
+     *
+     * @var array<class-string<ServiceLauncher>, array{bindings: array<string, mixed>, aliases: array<string, string>}>
+     */
+    protected array $ghostSnapshots = [];
 
     /**
      * Map of service identifiers to ghost provider classes.
@@ -385,11 +393,28 @@ class Application extends Container
      */
     protected function registerCoreProviders(): self
     {
-        $providers = [...($this->loadCoreProviders()), ...(config('app.launchers') ?? [])];
+        $launchers = config('app.launchers') ?? [];
 
-        $this->registerProviders($providers);
+        $this->registerProviders([
+            ...$this->loadCoreProviders(),
+            ...$this->discoverLaunchers($launchers),
+            ...$launchers,
+        ]);
 
         return $this;
+    }
+
+    /**
+     * Get the launchers of the installed packages that the application does not list itself.
+     *
+     * @param array $listed
+     * @return array
+     */
+    protected function discoverLaunchers(array $listed): array
+    {
+        $listed = array_map(static fn(string $launcher): string => ltrim($launcher, '\\'), $listed);
+
+        return array_diff((new PackageManifest($this->basePath()))->launchers(), $listed);
     }
 
     /**
@@ -449,6 +474,7 @@ class Application extends Container
         $providerClass = $providerInstance::class;
 
         $this->ghostProviders[$providerClass] = $providerInstance;
+        $this->ghostSnapshots[$providerClass] = $this->serviceSnapshot();
 
         foreach ($providerInstance->ghosts() as $ghost) {
             if (!is_string($ghost) || $ghost === '') {
@@ -961,11 +987,19 @@ class Application extends Container
         $this->loadingGhostProviders[$providerClass] = true;
 
         foreach (($providerInstance instanceof GhostableLauncher ? $providerInstance->ghosts() : []) as $ghost) {
+            // A launcher queued later provides this service instead, so it has to be bound already.
+            if (($this->ghostServices[$ghost] ?? $providerClass) !== $providerClass) {
+                $this->loadGhostProvider($ghost);
+            }
+
             unset($this->ghostServices[$ghost]);
         }
 
         try {
-            $this->registerProviderInstance($providerInstance);
+            $this->registerBeneath(
+                $this->ghostSnapshots[$providerClass],
+                fn() => $this->registerProviderInstance($providerInstance)
+            );
 
             if ($this->providersBooted || $this->bootingProviders) {
                 $this->bootProviderInstance($providerInstance);
@@ -975,7 +1009,11 @@ class Application extends Container
 
             return true;
         } finally {
-            unset($this->loadingGhostProviders[$providerClass], $this->ghostProviders[$providerClass]);
+            unset(
+                $this->loadingGhostProviders[$providerClass],
+                $this->ghostProviders[$providerClass],
+                $this->ghostSnapshots[$providerClass]
+            );
         }
     }
 
