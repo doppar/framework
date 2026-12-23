@@ -45,24 +45,29 @@ class DopparInstallCommand extends Command
     }
 
     /**
-     * Install authentication using php pool make:auth
+     * Install doppar foyer
      *
      * @return void
      */
     protected function installAuthentication(): void
     {
-        $this->info('Installing authentication...');
+        $this->info('Installing doppar foyer...');
 
-        $process = new Process(['php', 'pool', 'make:auth']);
+        $process = new Process(['composer', 'require', 'doppar/foyer']);
         $process->setTimeout(300);
 
         $process->run(function ($type, $buffer) {
             echo $buffer;
         });
 
-        if ($process->isSuccessful()) {
-            $this->info('Authentication installed successfully.');
+        if (!$process->isSuccessful()) {
+            $this->error('Foyer could not be installed.');
+
+            return;
         }
+
+        $this->info('Foyer installed successfully.');
+        $this->line('Add \Doppar\Foyer\FoyerLauncher::class to the launchers in runtime/config/app.php, then run: php pool auth:install');
     }
 
     /**

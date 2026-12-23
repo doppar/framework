@@ -9,7 +9,6 @@ use Phaseolies\Console\Commands\Cron\CronDaemonCommand;
 use Phaseolies\Console\Commands\Cron\CronFinishCommand;
 use Phaseolies\Console\Commands\DeleteCronLockFile;
 use Phaseolies\Console\Commands\KeyGenerateCommand;
-use Phaseolies\Console\Commands\MakeAuthCommand;
 use Phaseolies\Console\Commands\MakeAuthorizerCommand;
 use Phaseolies\Console\Commands\MakeConsoleCommand;
 use Phaseolies\Console\Commands\MakeControllerCommand;
@@ -247,27 +246,6 @@ class CommandBehaviorCoverageTest extends TestCase
         exec(PHP_BINARY . ' -l ' . escapeshellarg($file) . ' 2>&1', $output, $status);
 
         return $status;
-    }
-
-    public function testMakeAuthCommandGeneratesExpectedFilesAndRoutes(): void
-    {
-        $command = new class extends MakeAuthCommand
-        {
-            use InteractsWithFakeCommandIO;
-        };
-
-        $routesPath = Env::path('runtime/routes/web.php');
-        mkdir(dirname($routesPath), 0755, true);
-        file_put_contents($routesPath, "<?php\n");
-
-        $result = $command->handle();
-
-        $this->assertSame(0, $result);
-        $this->assertFileExists(Env::path('src/Http/Controllers/Auth/LoginController.php'));
-        $this->assertFileExists(Env::path('templates/views/auth/login.odo.php'));
-        $this->assertFileExists(Env::path('templates/views/layouts/app.odo.php'));
-        $this->assertSame("<?php\n", (string) file_get_contents($routesPath));
-        $this->assertContains('Authentication scaffolding generated successfully', $command->capturedSuccesses);
     }
 
     public function testMakeControllerCommandValidatesConflictingFlagsAndBuildsPlaceholders(): void
