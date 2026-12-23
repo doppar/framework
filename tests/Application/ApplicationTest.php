@@ -270,6 +270,21 @@ final class ApplicationTest extends TestCase
         );
     }
 
+    public function testGhostServiceCanBeResolvedFirstThroughItsAlias(): void
+    {
+        GhostableTestProvider::resetState();
+
+        $this->setProtectedProperty($this->app, 'isRunningInConsole', false);
+        $this->setProtectedProperty($this->app, 'providersBooted', true);
+
+        $this->callProtectedMethod($this->app, 'registerProviders', [
+            [GhostableTestProvider::class],
+        ]);
+
+        $this->assertSame('ghost-value', $this->app->make('ghost.alias'));
+        $this->assertSame(1, GhostableTestProvider::$registerCount);
+    }
+
     public function testGhostServiceCanBeResolvedDuringProviderRegistration(): void
     {
         GhostableTestProvider::resetState();

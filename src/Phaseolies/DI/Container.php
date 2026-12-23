@@ -294,6 +294,8 @@ class Container implements ArrayAccess
             method_exists($this, 'loadGhostProvider')
         ) {
             $this->loadGhostProvider($abstract);
+
+            $abstract = $this->getAlias($abstract);
         }
 
         $this->resolving[$abstract] = true;
