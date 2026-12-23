@@ -1,5 +1,9 @@
 # Release Notes
 
+## v4.11.3 - 2026-12-23
+
+* fix: resolve aliases registered by ghost-loaded launchers by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/435
+
 ## v4.11.2 - 2026-12-16
 
 * Quote reserved words in migrations and queries, fix PostgreSQL upsert by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/433
