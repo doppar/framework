@@ -5,6 +5,7 @@ namespace Phaseolies\Console\Commands;
 use Closure;
 use Phaseolies\Console\Schedule\Command;
 use Phaseolies\Console\Support\InteractsWithFrontendScaffoldState;
+use Phaseolies\Launchers\PackageManifest;
 use RuntimeException;
 use Symfony\Component\Process\Process;
 
@@ -609,7 +610,10 @@ class FrontendInstallCommand extends Command
      */
     protected function installInertiaServerSide(array &$state, bool $ssr = false): array
     {
-        if (!$this->patchFrontendFile($state, base_path('runtime/config/app.php'), fn(string $contents) => $this->registerInertiaLauncher($contents))) {
+        if (
+            !(new PackageManifest(base_path()))->discovers(self::INERTIA_LAUNCHER)
+            && !$this->patchFrontendFile($state, base_path('runtime/config/app.php'), fn(string $contents) => $this->registerInertiaLauncher($contents))
+        ) {
             return [
                 'Register \\' . self::INERTIA_LAUNCHER . '::class in the "launchers" array of runtime/config/app.php.',
                 'Create the Inertia middleware with `php pool inertia:middleware`.',

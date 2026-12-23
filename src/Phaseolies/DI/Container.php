@@ -251,6 +251,39 @@ class Container implements ArrayAccess
     }
 
     /**
+     * Remember the services that are bound at this moment.
+     *
+     * @return array{bindings: array<string, mixed>, aliases: array<string, string>}
+     */
+    protected function serviceSnapshot(): array
+    {
+        return ['bindings' => $this->bindings, 'aliases' => $this->aliases];
+    }
+
+    /**
+     * Bind services as if it happened at the given snapshot, so services bound after it keep precedence.
+     *
+     * @param array{bindings: array<string, mixed>, aliases: array<string, string>} $snapshot
+     * @param callable $register
+     * @return void
+     */
+    protected function registerBeneath(array $snapshot, callable $register): void
+    {
+        $isLater = static fn(string $type): callable =>
+            static fn(mixed $value, string $key): bool => ($snapshot[$type][$key] ?? null) !== $value;
+
+        $bindings = array_filter($this->bindings, $isLater('bindings'), ARRAY_FILTER_USE_BOTH);
+        $aliases = array_filter($this->aliases, $isLater('aliases'), ARRAY_FILTER_USE_BOTH);
+        $instances = array_intersect_key($this->instances, $bindings);
+
+        $register();
+
+        $this->bindings = array_replace($this->bindings, $bindings);
+        $this->instances = array_replace(array_diff_key($this->instances, $bindings), $instances);
+        $this->aliases = array_replace(array_diff_key($this->aliases, $bindings), $aliases);
+    }
+
+    /**
      * Bind an instance as a singleton.
      *
      * @param string $abstract

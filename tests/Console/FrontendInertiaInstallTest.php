@@ -195,6 +195,21 @@ PHP;
         $this->assertFileDoesNotExist(Env::path('templates/views/app.odo.php'));
     }
 
+    public function testInertiaInstallLeavesTheLaunchersAloneWhenTheBridgeIsDiscovered(): void
+    {
+        $this->put('vendor/composer/installed.json', (string) json_encode(['packages' => [
+            ['name' => 'doppar/inertia-bridge', 'extra' => ['doppar' => ['launchers' => ['Doppar\\InertiaBridge\\InertiaLauncher']]]],
+        ]]));
+
+        $this->assertSame(0, $this->installer($this->inertiaAnswers())->handle());
+        $this->assertSame(self::APP_CONFIG, $this->read('runtime/config/app.php'));
+        $this->assertStringContainsString('HandleInertiaRequests::class', $this->read('src/Http/Gateway.php'));
+
+        $this->assertSame(0, $this->uninstaller()->handle());
+        $this->assertSame(self::APP_CONFIG, $this->read('runtime/config/app.php'));
+        $this->assertSame(self::GATEWAY, $this->read('src/Http/Gateway.php'));
+    }
+
     public function testUninstallKeepsEditsMadeAfterInstall(): void
     {
         $this->assertSame(0, $this->installer($this->inertiaAnswers())->handle());
