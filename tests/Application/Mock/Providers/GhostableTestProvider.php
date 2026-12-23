@@ -23,6 +23,7 @@ class GhostableTestProvider extends ServiceLauncher implements GhostableLauncher
         self::$registerCount++;
 
         $this->app->singleton('ghost.service', fn() => 'ghost-value');
+        $this->app->alias('ghost.service', 'ghost.alias');
 
         if (self::$resolveDuringRegister) {
             $this->app->make('ghost.service');
@@ -40,6 +41,7 @@ class GhostableTestProvider extends ServiceLauncher implements GhostableLauncher
     {
         return [
             'ghost.service',
+            'ghost.alias',
         ];
     }
 }
