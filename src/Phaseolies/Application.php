@@ -29,7 +29,7 @@ class Application extends Container
     /**
      * The current version of the Doppar framework.
      */
-    const VERSION = '4.11.3';
+    const VERSION = '4.12.0';
 
     /**
      * The base path of the application installation.
