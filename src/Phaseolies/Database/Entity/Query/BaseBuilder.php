@@ -280,16 +280,26 @@ abstract class BaseBuilder
     }
 
     /**
-     * Add a GROUP BY clause.
+     * Add one or more columns to the GROUP BY clause.
      *
-     * @param string $field
+     * @param array|string ...$fields
      * @return static
+     * @throws \InvalidArgumentException
      */
-    public function groupBy(string $field): self
+    public function groupBy(array|string ...$fields): self
     {
-        $this->assertValidIdentifier($field);
+        $fields = array_merge(...array_map(fn(array|string $field) => array_values((array) $field), array_values($fields)));
 
-        $this->groupBy[] = $field;
+        if ($fields === []) {
+            throw new \InvalidArgumentException('groupBy() needs at least one column.');
+        }
+
+        foreach ($fields as $field) {
+            $this->assertValidIdentifier($field);
+        }
+
+        array_push($this->groupBy, ...$fields);
+
         return $this;
     }
 

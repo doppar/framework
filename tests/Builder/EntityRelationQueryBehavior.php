@@ -512,6 +512,17 @@ abstract class EntityRelationQueryDriverTestCase extends ModelQueryDriverTestCas
         ));
     }
 
+    public function testARelationCanBeGroupedBySeveralColumns(): void
+    {
+        $pairs = fn($query) => $query->groupBy('user_id', 'live')->havingRaw('COUNT(*) > ?', [1]);
+
+        $this->assertSame(['ann', 'cid'], $this->names(RelationQueryUser::query()->present('posts', $pairs)));
+        $this->assertSame(2, RelationQueryUser::find(1)->posts()->groupBy('user_id', 'live')->count());
+        $this->assertSame(['ann', 'cid'], $this->names(
+            RelationQueryUser::query()->whereIn('id', $pairs(RelationQueryPost::query()->select('user_id')))
+        ));
+    }
+
     public function testAColumnCanBeComparedWithASubquery(): void
     {
         $live = RelationQueryPost::query()->select('user_id')->where('live', 1);
