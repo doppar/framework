@@ -25,11 +25,14 @@ class SharedBuilderStampedItem extends Model
     protected $creatable = ['code', 'label'];
 }
 
+<<<<<<< HEAD
 enum SharedBuilderGroup: string
 {
     case X = 'x';
 }
 
+=======
+>>>>>>> 3388d3eedbf88a45a0cd565044ba6190b3c8c289
 /**
  * Behaviour that DB::bucket() and the entity builder must share. Every case
  * runs against both builders, so a fix can never reach only one of them.
@@ -107,6 +110,7 @@ abstract class SharedBuilderDriverTestCase extends ModelQueryDriverTestCase
         return $this->pdo->query($sql)->fetchAll(\PDO::FETCH_ASSOC);
     }
 
+<<<<<<< HEAD
     private function scores(): array
     {
         return array_map('intval', array_column(
@@ -321,6 +325,8 @@ abstract class SharedBuilderDriverTestCase extends ModelQueryDriverTestCase
         );
     }
 
+=======
+>>>>>>> 3388d3eedbf88a45a0cd565044ba6190b3c8c289
     #[DataProvider('builders')]
     public function testOrWhereWithNullMatchesNullRows(string $builder): void
     {

@@ -91,7 +91,11 @@ trait InteractsWithTimeframe
      *
      * @param string $column
      * @param mixed $operator
+<<<<<<< HEAD
      * @param mixed $value
+=======
+     * @param string|null $value
+>>>>>>> 3388d3eedbf88a45a0cd565044ba6190b3c8c289
      * @return static
      */
     public function orWhereDate(string $column, $operator, mixed $value = null): self
@@ -130,7 +134,11 @@ trait InteractsWithTimeframe
      *
      * @param string $column
      * @param mixed $operator
+<<<<<<< HEAD
      * @param mixed $value
+=======
+     * @param string|null $value
+>>>>>>> 3388d3eedbf88a45a0cd565044ba6190b3c8c289
      * @return static
      */
     public function orWhereMonth(string $column, $operator, mixed $value = null): self
@@ -169,7 +177,11 @@ trait InteractsWithTimeframe
      *
      * @param string $column
      * @param mixed $operator
+<<<<<<< HEAD
      * @param mixed $value
+=======
+     * @param string|null $value
+>>>>>>> 3388d3eedbf88a45a0cd565044ba6190b3c8c289
      * @return static
      */
     public function orWhereYear(string $column, $operator, mixed $value = null): self
@@ -208,7 +220,11 @@ trait InteractsWithTimeframe
      *
      * @param string $column
      * @param mixed $operator
+<<<<<<< HEAD
      * @param mixed $value
+=======
+     * @param string|null $value
+>>>>>>> 3388d3eedbf88a45a0cd565044ba6190b3c8c289
      * @return static
      */
     public function orWhereDay(string $column, $operator, mixed $value = null): self
@@ -247,7 +263,11 @@ trait InteractsWithTimeframe
      *
      * @param string $column
      * @param mixed $operator
+<<<<<<< HEAD
      * @param mixed $value
+=======
+     * @param string|null $value
+>>>>>>> 3388d3eedbf88a45a0cd565044ba6190b3c8c289
      * @return static
      */
     public function orWhereTime(string $column, $operator, mixed $value = null): self
