@@ -181,6 +181,26 @@ class PresenterBundleTest extends TestCase
         $this->assertNotNull($meta['previous_page_url']);
     }
 
+    public function testMetaOfAnUncountedPageHasNoTotal(): void
+    {
+        $meta = $this->createTestPresenterBundle([
+            'data' => [['id' => 1]],
+            'first_page_url' => '/users?page=1',
+            'next_page_url' => '/users?page=3',
+            'previous_page_url' => '/users?page=1',
+            'path' => '/users',
+            'from' => 2,
+            'to' => 2,
+            'per_page' => 1,
+            'current_page' => 2,
+            'has_more' => true,
+        ])->jsonSerialize()['meta'];
+
+        $this->assertTrue($meta['has_more']);
+        $this->assertSame('/users?page=3', $meta['next_page_url']);
+        $this->assertSame([], array_intersect(['total', 'last_page', 'last_page_url'], array_keys($meta)));
+    }
+
     public function testPaginatedBundleIsReadyToReturnDirectly(): void
     {
         $data = [

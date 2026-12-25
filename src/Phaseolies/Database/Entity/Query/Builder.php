@@ -51,4 +51,15 @@ class Builder extends BaseBuilder
     {
         return $this->paginateQuery($perPage);
     }
+
+    /**
+     * Paginate the query results without counting them.
+     *
+     * @param int $perPage
+     * @return array
+     */
+    public function browse(int $perPage = 15): array
+    {
+        return $this->browseQuery($perPage);
+    }
 }

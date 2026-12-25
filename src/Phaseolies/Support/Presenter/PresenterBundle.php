@@ -156,6 +156,11 @@ class PresenterBundle implements JsonSerializable
                 ? $this->buildPageUrl($path, $currentPage - 1)
                 : null));
 
+        if (isset($source['has_more']) && !isset($source['total']) && !isset($source['last_page'])) {
+            unset($meta['total'], $meta['last_page'], $meta['last_page_url']);
+            $meta['has_more'] = (bool) $source['has_more'];
+        }
+
         return $meta;
     }
 

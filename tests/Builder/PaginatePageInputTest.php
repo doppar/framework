@@ -235,6 +235,123 @@ class PaginatePageInputTest extends TestCase
         $this->assertSame([1, 2, 3, 4, 5], $this->ids($result));
     }
 
+    /**
+     * @param string $kind
+     * @param mixed $page
+     * @param int $perPage
+     * @return array
+     */
+    private function browsePage(string $kind, mixed $page, int $perPage = 2): array
+    {
+        $this->withRequest(['page' => $page]);
+
+        return $this->builder($kind)->browse($perPage);
+    }
+
+    #[DataProvider('builders')]
+    public function testBrowseReturnsEachPage(string $kind): void
+    {
+        $first = $this->browsePage($kind, '1');
+        $path = $first['path'];
+
+        $this->assertSame([1, 2], $this->ids($first));
+        unset($first['data']);
+        $this->assertSame([
+            'first_page_url' => "{$path}?page=1",
+            'next_page_url' => "{$path}?page=2",
+            'previous_page_url' => null,
+            'path' => $path,
+            'from' => 1,
+            'to' => 2,
+            'per_page' => 2,
+            'current_page' => 1,
+            'has_more' => true,
+        ], $first);
+
+        $last = $this->browsePage($kind, '3');
+
+        $this->assertSame([5], $this->ids($last));
+        $this->assertSame([5, 5, 3, false], [$last['from'], $last['to'], $last['current_page'], $last['has_more']]);
+        $this->assertNull($last['next_page_url']);
+        $this->assertSame("{$path}?page=2", $last['previous_page_url']);
+    }
+
+    #[DataProvider('builders')]
+    public function testBrowseKnowsWhenAFullPageIsTheLast(string $kind): void
+    {
+        $page = $this->browsePage($kind, '1', 5);
+
+        $this->assertCount(5, $page['data']);
+        $this->assertFalse($page['has_more']);
+    }
+
+    #[DataProvider('builders')]
+    public function testBrowsePastTheEndIsEmpty(string $kind): void
+    {
+        foreach (['50', (string) PHP_INT_MAX, (string) intdiv(PHP_INT_MAX, 2)] as $number) {
+            $page = $this->browsePage($kind, $number);
+
+            $this->assertSame([], $page['data']);
+            $this->assertSame([0, 0, false], [$page['from'], $page['to'], $page['has_more']]);
+            $this->assertNull($page['next_page_url']);
+        }
+    }
+
+    #[DataProvider('buildersAndInvalidPages')]
+    public function testBrowseTreatsAnInvalidPageAsTheFirst(string $kind, mixed $page): void
+    {
+        $this->assertSame([1, 2], $this->ids($this->browsePage($kind, $page)));
+    }
+
+    #[DataProvider('builders')]
+    public function testBrowseFallsBackToTheDefaultPageSize(string $kind): void
+    {
+        $this->assertSame(15, $this->browsePage($kind, '1', 0)['per_page']);
+        $this->assertSame(15, $this->builder($kind)->browse()['per_page']);
+    }
+
+    public function testLinksOfBrowseHaveNoPageNumbers(): void
+    {
+        $paginator = new Paginator($this->browsePage('model', '2'));
+
+        $this->assertTrue($paginator->hasPages());
+        $this->assertTrue($paginator->hasMorePages());
+        $this->assertFalse($paginator->hasLastPage());
+        $this->assertNull($paginator->lastPage());
+        $this->assertSame([[], []], [$paginator->numbers(), $paginator->jump()]);
+
+        $last = new Paginator($this->browsePage('model', '3'));
+        $this->assertTrue($last->hasPages());
+        $this->assertFalse($last->hasMorePages());
+        $this->assertFalse((new Paginator($this->browsePage('model', '1', 5)))->hasPages());
+    }
+
+    public function testBrowseRendersOnlyPreviousAndNext(): void
+    {
+        $page = $this->browsePage('model', '2');
+        $request = request();
+        $container = new class extends Container {
+            public function templatesPath(string $path = ''): string
+            {
+                return __DIR__ . '/missing/' . $path;
+            }
+        };
+        $container->bind('request', fn() => $request);
+        Container::setInstance($container);
+
+        $html = (new Paginator($page))->links();
+
+        $this->assertStringContainsString('Page 2</div>', $html);
+        $this->assertSame(2, substr_count($html, '<li'));
+        $this->assertStringContainsString('page=1" rel="prev"', $html);
+        $this->assertStringContainsString('page=3" rel="next"', $html);
+        $this->assertSame($html, (new Paginator($page))->linkWithJumps());
+
+        $counted = (new Paginator($page + ['last_page' => 3]))->links();
+        $this->assertStringContainsString('Page 2 of 3</div>', $counted);
+        $this->assertSame(5, substr_count($counted, '<li'));
+    }
+
     public function testPaginatorRecognisesTheFirstPage(): void
     {
         $this->withRequest(['page' => '1']);

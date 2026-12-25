@@ -2108,6 +2108,17 @@ class Builder extends BaseBuilder
     }
 
     /**
+     * Paginate the query results without counting them.
+     *
+     * @param int|null $perPage
+     * @return array
+     */
+    public function browse(?int $perPage = null): array
+    {
+        return $this->browseQuery($perPage ?? $this->rowPerPage);
+    }
+
+    /**
      * Get the key of the row that was just inserted
      *
      * @param array $attributes
