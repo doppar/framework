@@ -21,7 +21,7 @@ class DateCast implements CastableInterface
         }
 
         if ($value instanceof Carbon) {
-            return $value->startOfDay();
+            return $value->copy()->startOfDay();
         }
 
         if ($value instanceof DateTimeInterface) {

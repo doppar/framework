@@ -84,7 +84,7 @@ class TemporalBuilder extends Builder
         $models = $this->applyPhpConditions($models);
         $models = $this->applyPhpOrdering($models);
 
-        return $models[0] ?? null;
+        return $models[$this->offset ?? 0] ?? null;
     }
 
     /**
@@ -126,6 +126,191 @@ class TemporalBuilder extends Builder
     }
 
     /**
+     * Count the records that matched at that point in time
+     *
+     * @param string $column
+     * @return int
+     */
+    public function count(string $column = '*'): int
+    {
+        return count($this->valuesOf($column));
+    }
+
+    /**
+     * Whether any record matched at that point in time
+     *
+     * @return bool
+     */
+    public function exists(): bool
+    {
+        return $this->first() !== null;
+    }
+
+    /**
+     * Get the sum of a column at that point in time
+     *
+     * @param string $column
+     * @return float
+     */
+    public function sum(string $column): float
+    {
+        return (float) array_sum($this->valuesOf($column));
+    }
+
+    /**
+     * Get the average of a column at that point in time
+     *
+     * @param string $column
+     * @return float
+     */
+    public function avg(string $column): float
+    {
+        $values = $this->valuesOf($column);
+
+        return $values === [] ? 0.0 : array_sum($values) / count($values);
+    }
+
+    /**
+     * Get the lowest value of a column at that point in time
+     *
+     * @param string $column
+     * @return mixed
+     */
+    public function min(string $column)
+    {
+        $values = $this->valuesOf($column);
+
+        return $values === [] ? null : min($values);
+    }
+
+    /**
+     * Get the highest value of a column at that point in time
+     *
+     * @param string $column
+     * @return mixed
+     */
+    public function max(string $column)
+    {
+        $values = $this->valuesOf($column);
+
+        return $values === [] ? null : max($values);
+    }
+
+    /**
+     * Get the values a column had on every matching record, leaving out nulls
+     *
+     * @param string $column
+     * @return array
+     */
+    private function valuesOf(string $column): array
+    {
+        $query = clone $this;
+        $query->limit = null;
+        $query->offset = null;
+
+        $rows = iterator_to_array($query->fetchRows(), false);
+
+        return $column === '*'
+            ? $rows
+            : array_filter(array_column($rows, $column), fn($value) => $value !== null);
+    }
+
+    /**
+     * Get the matching snapshots as rows
+     *
+     * @return \Generator
+     */
+    protected function fetchRows(): \Generator
+    {
+        foreach ($this->get() as $model) {
+            yield $model->getAttributes();
+        }
+    }
+
+    /**
+     * @return static
+     * @throws \LogicException
+     */
+    protected function newAggregateQuery(): static
+    {
+        throw new \LogicException(
+            'Temporal queries support the count(), sum(), avg(), min() and max() aggregates only.'
+        );
+    }
+
+    /**
+     * Refuse to write, since the past cannot be changed and the live rows are not what was queried
+     *
+     * @param string|null $set
+     * @param array $setBindings
+     * @return \PDOStatement
+     * @throws \LogicException
+     */
+    protected function runWrite(?string $set = null, array $setBindings = []): \PDOStatement
+    {
+        throw $this->readOnly();
+    }
+
+    /**
+     * @param array $attributes
+     * @return never
+     * @throws \LogicException
+     */
+    public function insert(array $attributes): never
+    {
+        throw $this->readOnly();
+    }
+
+    /**
+     * @param array $rows
+     * @param int $chunkSize
+     * @return never
+     * @throws \LogicException
+     */
+    public function insertMany(array $rows, int $chunkSize = 100): never
+    {
+        throw $this->readOnly();
+    }
+
+    /**
+     * @param array $values
+     * @param array|string $uniqueBy
+     * @param array|null $updateColumns
+     * @param bool $ignoreErrors
+     * @return never
+     * @throws \LogicException
+     */
+    public function upsert(array $values, array|string $uniqueBy, ?array $updateColumns = null, bool $ignoreErrors = false): never
+    {
+        throw $this->readOnly();
+    }
+
+    /**
+     * Get the error for a write on the past
+     *
+     * @return \LogicException
+     */
+    private function readOnly(): \LogicException
+    {
+        return new \LogicException('Temporal queries are read-only. Query the model itself to change records.');
+    }
+
+    /**
+     * Refuse the clauses that snapshots cannot answer
+     *
+     * @return void
+     * @throws \LogicException
+     */
+    private function assertSupportedClauses(): void
+    {
+        $rawOrders = array_filter($this->orderBy, fn(array $order) => isset($order['type']));
+
+        if ($this->joins !== [] || $this->groupBy !== [] || $rawOrders !== []) {
+            throw new \LogicException('Temporal queries do not support joins, groupBy() or orderByRaw().');
+        }
+    }
+
+    /**
      * Fetch the latest-snapshot-per-record rows from the history table
      *
      * Uses a correlated subquery for broad driver compatibility (MySQL 5.7+,
@@ -135,6 +320,8 @@ class TemporalBuilder extends Builder
      */
     private function fetchTemporalRows(): array
     {
+        $this->assertSupportedClauses();
+
         $historyTable = TemporalManager::historyTable($this->table, $this->modelClass);
         $hasBranch    = $this->hasBranchColumn($historyTable);
 
@@ -215,7 +402,8 @@ class TemporalBuilder extends Builder
     {
         $data  = json_decode($snapshotJson, true) ?? [];
         $model = new $this->modelClass($data);
-        $model->setOriginalAttributes($data);
+        $this->encryptModelAttributes($model, $this->attributesToEncrypt());
+        $model->setOriginalAttributes($model->getAttributes());
 
         return $model;
     }
@@ -304,9 +492,16 @@ class TemporalBuilder extends Builder
 
         // Strip table prefix if present (e.g. "contracts.status" → "status")
         $column = str_contains($field, '.') ? explode('.', $field, 2)[1] : $field;
-        $actual = $model->{$column} ?? null;
+        $column = $condition['column'] ?? $column;
+        $actual = $this->normalizeBinding($model->getAttributes()[$column] ?? null);
 
-        return $this->evaluateCondition($actual, $operator, $value, $extra);
+        if (isset($condition['part']) && $actual !== null) {
+            $actual = (new \DateTimeImmutable($actual))->format(self::TIMEFRAME_FORMATS[$condition['part']]);
+        }
+
+        $value = is_array($value) ? array_map($this->normalizeBinding(...), $value) : $this->normalizeBinding($value);
+
+        return $this->evaluateCondition($actual, $operator, $value, $this->normalizeBinding($extra));
     }
 
     /**
@@ -320,7 +515,13 @@ class TemporalBuilder extends Builder
      */
     private function evaluateCondition(mixed $actual, string $operator, mixed $value, mixed $extra): bool
     {
-        return match (strtoupper($operator)) {
+        $operator = strtoupper($operator);
+
+        if ($actual === null && $operator !== 'IS NULL') {
+            return false;
+        }
+
+        return match ($operator) {
             '='           => $actual == $value,
             '!='          => $actual != $value,
             '<>'          => $actual != $value,
@@ -336,7 +537,7 @@ class TemporalBuilder extends Builder
             'NOT BETWEEN' => $actual < $value  || $actual > $extra,
             'LIKE', 'ILIKE' => $this->phpLike($actual, $value),
             'NOT LIKE'    => !$this->phpLike($actual, $value),
-            default       => true,
+            default       => throw new \LogicException("Temporal queries do not support the {$operator} operator."),
         };
     }
 
@@ -353,7 +554,7 @@ class TemporalBuilder extends Builder
         $regex = preg_quote($pattern, '/');
         $regex = str_replace(['%', '_'], ['.*', '.'], $regex);
 
-        return (bool) preg_match('/^' . $regex . '$/iu', (string) $actual);
+        return (bool) preg_match('/^' . $regex . '$/isu', (string) $actual);
     }
 
     /**
@@ -370,11 +571,6 @@ class TemporalBuilder extends Builder
 
         usort($models, function (Model $a, Model $b) {
             foreach ($this->orderBy as $order) {
-                // Skip raw ORDER BY entries
-                if (isset($order['type'])) {
-                    continue;
-                }
-
                 [$field, $direction] = $order;
                 $col = str_contains($field, '.') ? explode('.', $field, 2)[1] : $field;
 

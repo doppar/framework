@@ -690,6 +690,109 @@ class TemporalModelTest extends TestCase
         MockTemporalRecord::at($at)->whereRaw("status = 'open'")->get();
     }
 
+    public function testTemporalAggregatesReadThePastNotTheLiveTable(): void
+    {
+        $at = $this->seedForBooleanTests();
+        $this->pdo->exec('DELETE FROM temporal_records');
+
+        $this->assertSame(4, MockTemporalRecord::at($at)->count());
+        $this->assertSame(2, MockTemporalRecord::at($at)->where('status', 'closed')->count());
+        $this->assertTrue(MockTemporalRecord::at($at)->where('title', 'A')->exists());
+        $this->assertFalse(MockTemporalRecord::at($at)->where('title', 'Z')->exists());
+        $this->assertSame(7.0, MockTemporalRecord::at($at)->sum('body'));
+        $this->assertSame(1.75, MockTemporalRecord::at($at)->avg('body'));
+        $this->assertEquals(1, MockTemporalRecord::at($at)->min('body'));
+        $this->assertEquals(3, MockTemporalRecord::at($at)->max('body'));
+        $this->assertSame('B', MockTemporalRecord::at($at)->orderBy('id')->offset(1)->first()->title);
+    }
+
+    public function testTemporalQueriesRefuseEveryWrite(): void
+    {
+        $at = $this->seedForBooleanTests();
+        $row = ['id' => 9, 'title' => 'x', 'status' => 'x', 'body' => 'x'];
+
+        $writes = [
+            fn($query) => $query->delete(),
+            fn($query) => $query->update(['title' => 'x']),
+            fn($query) => $query->increment('id'),
+            fn($query) => $query->insert($row),
+            fn($query) => $query->insertMany([$row]),
+            fn($query) => $query->upsert([$row], 'id'),
+        ];
+
+        foreach ($writes as $write) {
+            try {
+                $write(MockTemporalRecord::at($at));
+                $this->fail('A temporal query must not write');
+            } catch (\LogicException) {
+                $this->assertSame(
+                    'A,B,C,D',
+                    $this->pdo->query('SELECT GROUP_CONCAT(title) FROM temporal_records')->fetchColumn()
+                );
+            }
+        }
+    }
+
+    public function testTemporalClausesThatCannotBeAnsweredAreRejected(): void
+    {
+        $at = $this->seedForBooleanTests();
+
+        $queries = [
+            MockTemporalRecord::at($at)->join('users', 'users.id', '=', 'temporal_records.id'),
+            MockTemporalRecord::at($at)->groupBy('status'),
+            MockTemporalRecord::at($at)->orderByRaw('id DESC'),
+        ];
+
+        foreach ($queries as $query) {
+            try {
+                $query->get();
+                $this->fail('An unsupported clause must not be ignored');
+            } catch (\LogicException $e) {
+                $this->assertStringContainsString('do not support', $e->getMessage());
+            }
+        }
+    }
+
+    public function testTemporalDatetimesMeanTheSameMomentInEveryFormat(): void
+    {
+        $this->travelTo('2026-01-01 10:00:00.100000');
+        $record = MockTemporalRecord::create(['title' => 'Old', 'status' => 's', 'body' => 'b']);
+        $this->travelTo('2026-01-01 11:00:00.100000');
+        $record->title = 'New';
+        $record->save();
+
+        $offset = (new \DateTimeImmutable('2026-01-01 10:30:00'))
+            ->setTimezone(new \DateTimeZone('+09:00'))
+            ->format('Y-m-d H:i:sP');
+
+        foreach (['2026-01-01 10:30:00', '2026-01-01T10:30:00', '2026-01-01T10:30', $offset] as $datetime) {
+            $this->assertSame('Old', MockTemporalRecord::at($datetime)->first()->title, $datetime);
+        }
+
+        $this->expectException(\InvalidArgumentException::class);
+        MockTemporalRecord::at('nonsense');
+    }
+
+    public function testRestoreWritesEvenWhenUnsavedChangesMatchTheSnapshot(): void
+    {
+        $this->travelTo('2026-01-01 10:00:00.100000');
+        $record = MockTemporalRecord::create(['title' => 'Old', 'status' => 's', 'body' => 'b']);
+        $this->travelTo('2026-01-01 11:00:00.100000');
+        $record->title = 'New';
+        $record->save();
+
+        $record->title = 'Old';
+        $this->assertTrue($record->restoreTo('2026-01-01 10:30:00'));
+        $this->assertSame('Old', MockTemporalRecord::find($record->id)->title);
+    }
+
+    public function testASnapshotThatCannotBeEncodedFailsLoudly(): void
+    {
+        $this->expectException(\JsonException::class);
+
+        MockTemporalRecord::create(['title' => 'x', 'status' => 's', 'body' => "\xff\xfe"]);
+    }
+
     /**
      * A open/1, B closed/2, C draft/3, D closed/1. Returns a time after all of them.
      */

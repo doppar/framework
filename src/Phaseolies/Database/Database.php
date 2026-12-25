@@ -210,7 +210,16 @@ class Database
         $level = static::$transactions[$connection] ?? 0;
 
         if ($level === 1) {
-            $pdo->commit();
+            try {
+                $pdo->commit();
+            } catch (\Throwable $e) {
+                if (!$pdo->inTransaction()) {
+                    static::$transactions[$connection] = 0;
+                    static::discardSignals($connection, $level);
+                }
+
+                throw $e;
+            }
         }
 
         static::$transactions[$connection] = max(0, $level - 1);
@@ -233,13 +242,17 @@ class Database
         // Dropped first, so a rollback that itself fails can never leak them.
         static::discardSignals($connection, $level);
 
+        if ($level === 0) {
+            return;
+        }
+
+        static::$transactions[$connection] = $level - 1;
+
         if ($level === 1) {
             $pdo->rollBack();
         } else {
             $pdo->exec("ROLLBACK TO SAVEPOINT trans" . $level);
         }
-
-        static::$transactions[$connection] = max(0, $level - 1);
     }
 
     /**

@@ -20,7 +20,7 @@ trait QueryUtils
         $this->assertValidIdentifier($keyColumn);
         $this->assertValidIdentifier($valueColumn);
 
-        $results = $this->select([$keyColumn, $valueColumn])->get();
+        $results = (clone $this)->select([$keyColumn, $valueColumn])->get();
         $dictionary = [];
 
         foreach ($results as $result) {
@@ -44,7 +44,7 @@ trait QueryUtils
         $this->assertValidIdentifier($column2);
         $this->assertValidAlias($alias);
 
-        return $this->select("{$this->wrapColumn($column1)} - {$this->wrapColumn($column2)} as {$this->wrapColumn($alias)}")->get();
+        return (clone $this)->select("{$this->wrapColumn($column1)} - {$this->wrapColumn($column2)} as {$this->wrapColumn($alias)}")->get();
     }
 
     /**
@@ -117,7 +117,15 @@ trait QueryUtils
         $this->assertValidIdentifier($denominator);
         $this->assertValidAlias($alias);
 
-        return $this->selectRaw("ROUND({$this->wrapColumn($numerator)} / NULLIF({$this->wrapColumn($denominator)}, 0), {$precision}) as {$this->wrapColumn($alias)}")->get();
+        $ratio = "{$this->wrapColumn($numerator)} / NULLIF({$this->wrapColumn($denominator)}, 0)";
+
+        $ratio = match ($this->getDriver()) {
+            'pgsql' => "CAST(1.0 * {$ratio} AS numeric)",
+            'sqlite' => "1.0 * {$ratio}",
+            default => $ratio,
+        };
+
+        return (clone $this)->selectRaw("ROUND({$ratio}, {$precision}) as {$this->wrapColumn($alias)}")->get();
     }
 
     /**
@@ -142,6 +150,12 @@ trait QueryUtils
      */
     public function whereJson(string $column, string $path, $value, string $boolean = 'AND'): self
     {
+        if (is_array($value)) {
+            array_walk_recursive($value, fn(&$item) => $item = $this->normalizeBinding($item));
+        } else {
+            $value = $this->normalizeBinding($value);
+        }
+
         [$expression, $bindings] = $this->jsonContains($column, $path, $value);
 
         return $this->whereRaw($expression, $bindings, $boolean);
@@ -158,7 +172,7 @@ trait QueryUtils
     {
         $this->assertValidIdentifier($column);
 
-        return $this->whereRaw("LOWER({$this->wrapColumn($column)}) LIKE LOWER(?)", [$pattern]);
+        return $this->whereRaw("LOWER({$this->textColumn($column)}) LIKE LOWER(?)", [$pattern]);
     }
 
     /**
@@ -170,13 +184,16 @@ trait QueryUtils
      */
     public function transformBy(callable $callback, string $alias = 'transformed'): self
     {
-        $transformationBuilder = new self($this->pdo, $this->table, $this->modelClass, $this->rowPerPage);
+        $transformationBuilder = new self($this->pdo, $this->table, $this->modelClass, $this->rowPerPage, $this->connectionName);
 
         $expression = $callback($transformationBuilder);
+        $bindings = [];
 
         // If the function didn't return a string, use the builder's SQL
         if (!is_string($expression)) {
+            $transformationBuilder = $expression instanceof self ? $expression : $transformationBuilder;
             $expression = $transformationBuilder->toSql();
+            $bindings = array_map($this->normalizeBinding(...), $transformationBuilder->getSelectBindings());
         }
 
         $this->assertValidAlias($alias);
@@ -185,7 +202,7 @@ trait QueryUtils
             $expression = "({$expression})";
         }
 
-        $this->selectRaw("{$expression} as {$this->wrapColumn($alias)}");
+        $this->selectRaw("{$expression} as {$this->wrapColumn($alias)}", $bindings);
 
         return $this;
     }
@@ -203,7 +220,18 @@ trait QueryUtils
         $this->assertValidIdentifier($column);
         $type = $this->normalizeOperator($type, self::PATTERN_OPERATORS, 'pattern');
 
-        return $this->whereRaw("{$this->wrapColumn($column)} {$type} ?", [$pattern]);
+        return $this->whereRaw("{$this->textColumn($column)} {$type} ?", [$pattern]);
+    }
+
+    /**
+     * Get a column to match a pattern against, as text where the database requires it
+     *
+     * @param string $column
+     * @return string
+     */
+    private function textColumn(string $column): string
+    {
+        return $this->wrapColumn($column) . ($this->getDriver() === 'pgsql' ? '::text' : '');
     }
 
     /**

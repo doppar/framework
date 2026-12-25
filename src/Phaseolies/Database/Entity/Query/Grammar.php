@@ -299,15 +299,28 @@ trait Grammar
     {
         $this->assertValidIdentifier($tableName);
 
-        // information_schema compares table_name as a string value, so it is
-        // escaped as a literal rather than quoted as an identifier
-        $literal = str_replace("'", "''", $tableName);
+        $segments = explode('.', $tableName);
+        $name = $this->quoteIdentifier(array_pop($segments));
+        $schema = $segments === [] ? '' : $this->quoteIdentifier($segments[0]) . '.';
 
         return match ($this->getDriver()) {
-            'sqlite' => "PRAGMA table_info({$this->quoteIdentifier($tableName)})",
-            'pgsql' => "SELECT column_name FROM information_schema.columns WHERE table_name = '{$literal}'",
+            'sqlite' => "PRAGMA {$schema}table_info({$name})",
+            'pgsql' => "SELECT attname AS column_name FROM pg_attribute WHERE attrelid ="
+                . " COALESCE(to_regclass('{$this->wrapTable($tableName)}'), to_regclass('{$this->quoteIdentifier($tableName)}'))"
+                . ' AND attnum > 0 AND NOT attisdropped ORDER BY attnum',
             default => "DESCRIBE {$this->quoteIdentifier($tableName)}",
         };
+    }
+
+    /**
+     * Get a table name without its alias
+     *
+     * @param string $table
+     * @return string
+     */
+    protected function baseTable(string $table): string
+    {
+        return preg_replace('/^(\S+)\s+(?:as\s+)?\w+\z/i', '$1', trim($table, ' '));
     }
 
     /**
@@ -404,6 +417,8 @@ trait Grammar
             ? ($value ? 'true' : 'false')
             : json_encode($value);
 
+        $path = $this->rootedJsonPath($path);
+
         // The path is bound, never interpolated: it often comes from input.
         return [
             "JSON_CONTAINS({$this->quoteIdentifier($column)}, CAST(? AS JSON), ?)",
@@ -422,26 +437,14 @@ trait Grammar
     protected function pgsqlJsonContains(string $column, string $path, $value): array
     {
         $keys = $this->jsonPathSegments($path);
-        $last = count($keys) - 1;
 
-        // Each key is bound as a parameter; intermediate steps use -> (jsonb),
-        // and only the final step of a string comparison uses ->> (text).
-        $jsonAccess = $this->wrapColumn($column) . '::jsonb';
+        $jsonAccess = $this->wrapColumn($column) . '::jsonb'
+            . str_repeat(' -> CAST(? AS text)', count($keys));
 
-        foreach ($keys as $index => $key) {
-            $arrow = ($index === $last && is_string($value)) ? '->>' : '->';
-            $jsonAccess .= " {$arrow} CAST(? AS text)";
-        }
-
-        if (is_bool($value)) {
-            return ["({$jsonAccess})::boolean = ?", [...$keys, $value]];
-        }
-
-        if (is_string($value)) {
-            return ["{$jsonAccess} = ?", [...$keys, $value]];
-        }
-
-        return ["({$jsonAccess})::text = ?", [...$keys, json_encode($value)]];
+        return [
+            "({$jsonAccess}) @> CAST(? AS jsonb)",
+            [...$keys, json_encode($value, JSON_THROW_ON_ERROR)],
+        ];
     }
 
     /**
@@ -454,25 +457,49 @@ trait Grammar
      */
     protected function sqliteJsonContains(string $column, string $path, $value): array
     {
-        if (is_bool($value)) {
-            // For boolean values, compare directly
-            return [
-                "json_extract({$this->wrapColumn($column)}, ?) = ?",
-                [$path, $value ? 1 : 0]
-            ];
-        } elseif (is_string($value)) {
-            // For string values, don't JSON encode - use the raw string
-            return [
-                "json_extract({$this->wrapColumn($column)}, ?) = ?",
-                [$path, $value]
-            ];
-        } else {
-            // For other values (numbers, null), use as-is
-            return [
-                "json_extract({$this->wrapColumn($column)}, ?) = ?",
-                [$path, $value]
-            ];
+        $column = $this->wrapColumn($column);
+        $path = $this->rootedJsonPath($path);
+
+        if (is_array($value) && !array_is_list($value)) {
+            $sql = [];
+            $bindings = [];
+
+            foreach ($value as $key => $item) {
+                [$sql[], $itemBindings] = $this->sqliteJsonContains($column, $path . '."' . $key . '"', $item);
+                array_push($bindings, ...$itemBindings);
+            }
+
+            return ['(' . implode(' AND ', $sql) . ')', $bindings];
         }
+
+        $sql = ["json_type({$column}, ?) " . (is_array($value) ? "= 'array'" : "<> 'object'")];
+        $bindings = [$path];
+
+        foreach (is_array($value) ? $value : [$value] as $item) {
+            [$match, $matchBindings] = match (true) {
+                $item === null => ["type = 'null'", []],
+                is_bool($item) => ['type = ?', [$item ? 'true' : 'false']],
+                is_int($item), is_float($item) => ["type IN ('integer', 'real') AND value = CAST(? AS NUMERIC)", [$item]],
+                is_array($item) => ["type IN ('array', 'object') AND value = json(?)", [json_encode($item, JSON_THROW_ON_ERROR)]],
+                default => ["type = 'text' AND value = ?", [(string) $item]],
+            };
+
+            $sql[] = "EXISTS (SELECT 1 FROM json_each({$column}, ?) WHERE {$match})";
+            array_push($bindings, $path, ...$matchBindings);
+        }
+
+        return ['(' . implode(' AND ', $sql) . ')', $bindings];
+    }
+
+    /**
+     * Start a JSON path with "$.", as MySQL and SQLite require
+     *
+     * @param string $path
+     * @return string
+     */
+    private function rootedJsonPath(string $path): string
+    {
+        return str_starts_with($path, '$') ? $path : '$.' . $path;
     }
 
     /**
@@ -551,6 +578,7 @@ trait Grammar
      */
     public function datePart(string $column, string $part): string
     {
+        $this->assertValidAlias($part);
         $column = $this->wrapColumn($column);
 
         return match ($this->getDriver()) {
@@ -662,6 +690,7 @@ trait Grammar
      */
     public function timePart(string $column, string $part): string
     {
+        $this->assertValidAlias($part);
         $column = $this->wrapColumn($column);
 
         return match ($this->getDriver()) {
@@ -718,7 +747,7 @@ trait Grammar
         $column = $this->wrapColumn($column);
 
         return match ($this->getDriver()) {
-            'mysql', 'pgsql' => "STDDEV({$column})",
+            'mysql', 'pgsql' => "STDDEV_POP({$column})",
             'sqlite' => "SQRT(AVG({$column} * {$column}) - AVG({$column}) * AVG({$column}))",
             default => "SQRT(AVG({$column} * {$column}) - AVG({$column}) * AVG({$column}))",
         };
@@ -757,7 +786,7 @@ trait Grammar
 
         return match ($this->getDriver()) {
             'mysql' => "GROUP_CONCAT({$column} SEPARATOR '{$separator}')",
-            'pgsql' => "STRING_AGG({$column}, '{$separator}')",
+            'pgsql' => "STRING_AGG({$column}::text, '{$separator}')",
             'sqlite' => "GROUP_CONCAT({$column}, '{$separator}')",
             default => "GROUP_CONCAT({$column} SEPARATOR '{$separator}')",
         };
@@ -775,7 +804,7 @@ trait Grammar
         $column = $this->wrapColumn($column);
 
         return match ($this->getDriver()) {
-            'mysql', 'pgsql' => "VARIANCE({$column})",
+            'mysql', 'pgsql' => "VAR_POP({$column})",
             'sqlite' => "(AVG({$column} * {$column}) - AVG({$column}) * AVG({$column}))",
             default => "VARIANCE({$column})",
         };
@@ -797,12 +826,12 @@ trait Grammar
     {
         return match ($this->getDriver()) {
             'mysql' => "INSERT " . ($ignoreErrors ? "IGNORE " : "") .
-                "INTO `{$this->table}` ({$columnsStr}) VALUES " .
+                "INTO {$this->quoteIdentifier($this->table)} ({$columnsStr}) VALUES " .
                 implode(', ', $placeholders) .
                 " ON DUPLICATE KEY UPDATE " .
                 implode(', ', $updateStatements ?: array_map(fn($col) => "`{$col}` = `{$col}`", $uniqueBy)),
 
-            'pgsql' => (function () use ($ignoreErrors, $uniqueBy, $columnsStr, $placeholders, $updateColumns, $updateStatements) {
+            'pgsql' => (function () use ($uniqueBy, $columnsStr, $placeholders, $updateColumns, $updateStatements) {
                 $uniqueColumns = implode(', ', array_map(fn($col) => "\"{$col}\"", $uniqueBy));
 
                 $updateStatements = $updateStatements ?: array_map(
@@ -810,13 +839,13 @@ trait Grammar
                     $updateColumns
                 );
 
-                if ($ignoreErrors || empty($updateStatements)) {
-                    return "INSERT INTO \"{$this->table}\" ({$columnsStr}) VALUES " .
+                if (empty($updateStatements)) {
+                    return "INSERT INTO {$this->quoteIdentifier($this->table)} ({$columnsStr}) VALUES " .
                         implode(', ', $placeholders) .
                         " ON CONFLICT({$uniqueColumns}) DO NOTHING";
                 }
 
-                return "INSERT INTO \"{$this->table}\" ({$columnsStr}) VALUES " .
+                return "INSERT INTO {$this->quoteIdentifier($this->table)} ({$columnsStr}) VALUES " .
                     implode(', ', $placeholders) .
                     " ON CONFLICT({$uniqueColumns}) DO UPDATE SET " .
                     implode(', ', $updateStatements);
@@ -825,8 +854,8 @@ trait Grammar
             'sqlite' => (function () use ($ignoreErrors, $uniqueBy, $columnsStr, $placeholders, $updateColumns) {
                 if ($this->sqliteSupportsOnConflict()) {
                     $uniqueColumns = implode(', ', array_map(fn($col) => "`$col`", $uniqueBy));
-                    if ($ignoreErrors || empty($updateColumns)) {
-                        return "INSERT INTO `{$this->table}` ({$columnsStr}) VALUES " .
+                    if (empty($updateColumns)) {
+                        return "INSERT INTO {$this->quoteIdentifier($this->table)} ({$columnsStr}) VALUES " .
                             implode(', ', $placeholders) .
                             " ON CONFLICT({$uniqueColumns}) DO NOTHING";
                     }
@@ -834,13 +863,13 @@ trait Grammar
                         fn($col) => "`$col` = EXCLUDED.`$col`",
                         $updateColumns
                     );
-                    return "INSERT INTO `{$this->table}` ({$columnsStr}) VALUES " .
+                    return "INSERT INTO {$this->quoteIdentifier($this->table)} ({$columnsStr}) VALUES " .
                         implode(', ', $placeholders) .
                         " ON CONFLICT({$uniqueColumns}) DO UPDATE SET " .
                         implode(', ', $updateStatements);
                 }
                 return "INSERT OR " . ($ignoreErrors ? "IGNORE" : "REPLACE") .
-                    " INTO `{$this->table}` ({$columnsStr}) VALUES " .
+                    " INTO {$this->quoteIdentifier($this->table)} ({$columnsStr}) VALUES " .
                     implode(', ', $placeholders);
             })(),
 

@@ -17,32 +17,19 @@ trait InteractsWithCursorPagination
     {
         $perPage     = $perPage > 0 ? $perPage : 15;
         $direction   = strtolower($direction) === 'desc' ? 'desc' : 'asc';
-        $operator    = $direction === 'asc' ? '>' : '<';
         $cursorValue = $cursor ? $this->decodeCursor($cursor) : null;
 
-        $query = clone $this;
+        [$query, $key] = $this->newKeysetQuery($cursorColumn, $direction, $cursorValue);
 
-        if ($cursorValue !== null) {
-            $query->where($cursorColumn, $operator, $cursorValue);
-        }
-
-        $query->orderBy($cursorColumn, strtoupper($direction));
-        $query->limit($perPage + 1);
-
-        $results = $query->get();
-        $items   = $results->all();
-
+        $items   = $query->limit($perPage + 1)->get()->all();
         $hasMore = count($items) > $perPage;
 
         if ($hasMore) {
             array_pop($items);
         }
 
-        $nextCursor = null;
-        if ($hasMore && !empty($items)) {
-            $last       = end($items);
-            $nextCursor = $this->encodeCursor($this->getCursorValue($last, $cursorColumn));
-        }
+        $nextCursor = $hasMore ? $this->encodeCursor($this->getCursorValue(end($items), $key)) : null;
+        $items      = $this->withoutKeysetAlias($items);
 
         $path    = $this->getCurrentPath();
         $nextUrl = $nextCursor
@@ -60,6 +47,56 @@ trait InteractsWithCursorPagination
     }
 
     /**
+     * Get the query for the rows that come after a key, and the name its rows carry the key by
+     *
+     * @param string $column
+     * @param string $direction
+     * @param mixed $after
+     * @return array{0: static, 1: string}
+     */
+    protected function newKeysetQuery(string $column, string $direction = 'asc', mixed $after = null): array
+    {
+        $this->assertValidIdentifier($column);
+
+        $query = (clone $this)->groupConditions();
+        $query->orderBy = [];
+        $query->offset = null;
+
+        $segments = explode('.', $column);
+        $key = end($segments);
+
+        if ($query->joins !== []) {
+            $column = count($segments) > 1 ? $column : "{$this->tableReference()}.{$column}";
+            $key = 'doppar_cursor';
+            $query->fields[] = "{$column} as {$key}";
+        } elseif (array_intersect($query->fields, ['*', "{$this->tableReference()}.*", $key, $column, "{$this->tableReference()}.{$key}"]) === []) {
+            $query->fields[] = $column;
+        }
+
+        if ($after !== null) {
+            $query->where($column, $direction === 'desc' ? '<' : '>', $after);
+        }
+
+        return [$query->orderBy($column, $direction), $key];
+    }
+
+    /**
+     * Remove the key that a joined keyset query adds to its rows
+     *
+     * @param array $items
+     * @return array
+     */
+    protected function withoutKeysetAlias(array $items): array
+    {
+        foreach ($items as $index => $item) {
+            unset($item['doppar_cursor']);
+            $items[$index] = $item;
+        }
+
+        return $items;
+    }
+
+    /**
      * Encode a cursor value to a URL-safe base64 string
      *
      * @param mixed $value
@@ -67,7 +104,7 @@ trait InteractsWithCursorPagination
      */
     protected function encodeCursor(mixed $value): string
     {
-        return base64_encode(json_encode(['v' => $value]));
+        return rtrim(strtr(base64_encode(json_encode(['v' => $value], JSON_THROW_ON_ERROR)), '+/', '-_'), '=');
     }
 
     /**
@@ -78,26 +115,25 @@ trait InteractsWithCursorPagination
      */
     protected function decodeCursor(string $cursor): mixed
     {
-        $decoded = json_decode((string) base64_decode($cursor, true), true);
+        $decoded = json_decode((string) base64_decode(strtr($cursor, '-_ ', '+/+'), true), true);
         $value = is_array($decoded) ? ($decoded['v'] ?? null) : null;
 
         return is_scalar($value) ? $value : null;
     }
 
     /**
-     * Extract the cursor column value from a model or array item
+     * Extract the stored cursor column value from a model or array item
      *
      * @param mixed $item
      * @param string $column
      * @return mixed
+     * @throws \LogicException
      */
     protected function getCursorValue(mixed $item, string $column): mixed
     {
-        if (is_array($item)) {
-            return $item[$column] ?? null;
-        }
-
-        return $item->{$column} ?? null;
+        return $item[$column] ?? throw new \LogicException(
+            "Cannot page by \"{$column}\": the column holds NULL. Use a column that always has a value."
+        );
     }
 
     /**

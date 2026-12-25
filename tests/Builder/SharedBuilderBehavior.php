@@ -25,6 +25,11 @@ class SharedBuilderStampedItem extends Model
     protected $creatable = ['code', 'label'];
 }
 
+enum SharedBuilderGroup: string
+{
+    case X = 'x';
+}
+
 /**
  * Behaviour that DB::bucket() and the entity builder must share. Every case
  * runs against both builders, so a fix can never reach only one of them.
@@ -100,6 +105,220 @@ abstract class SharedBuilderDriverTestCase extends ModelQueryDriverTestCase
     private function raw(string $sql): array
     {
         return $this->pdo->query($sql)->fetchAll(\PDO::FETCH_ASSOC);
+    }
+
+    private function scores(): array
+    {
+        return array_map('intval', array_column(
+            $this->raw('SELECT name, score FROM ' . self::ITEMS . ' ORDER BY id'),
+            'score',
+            'name'
+        ));
+    }
+
+    #[DataProvider('builders')]
+    public function testEveryNullComparisonFindsNullRows(string $builder): void
+    {
+        foreach (['=', 'is', 'IS'] as $operator) {
+            $this->assertSame(['bob', 'dee'], $this->names($this->items($builder)->where('grp', $operator, null)->orderBy('id')));
+        }
+
+        foreach (['!=', '<>', 'is not', 'IS  NOT'] as $operator) {
+            $this->assertSame(['ann', 'cid', 'eve'], $this->names($this->items($builder)->where('grp', $operator, null)->orderBy('id')));
+        }
+
+        $this->assertSame(
+            ['ann', 'bob', 'cid', 'eve'],
+            $this->names($this->items($builder)->where('name', 'bob')->orWhere('grp', '<>', null)->orderBy('id'))
+        );
+    }
+
+    #[DataProvider('builders')]
+    public function testOffsetWorksWithoutALimit(string $builder): void
+    {
+        $this->assertSame(['dee', 'eve'], $this->names($this->items($builder)->orderBy('id')->offset(3)));
+    }
+
+    #[DataProvider('builders')]
+    public function testDeleteHonoursOrderLimitAndOffset(string $builder): void
+    {
+        $this->items($builder)->orderBy('score', 'DESC')->limit(2)->delete();
+        $this->assertSame(['ann', 'bob', 'cid'], array_keys($this->scores()));
+
+        $this->items($builder)->orderBy('score')->offset(1)->limit(1)->delete();
+        $this->assertSame(['ann', 'cid'], array_keys($this->scores()));
+
+        $this->items($builder)->orderBy('score')->offset(1)->delete();
+        $this->assertSame(['ann'], array_keys($this->scores()));
+    }
+
+    #[DataProvider('builders')]
+    public function testUpdateAndIncrementHonourOrderLimitAndOffset(string $builder): void
+    {
+        $this->items($builder)->where('score', '>', 10)->orderByRaw('score * ? DESC', [1])->limit(1)->update(['score' => 5]);
+        $this->assertSame(['ann' => 10, 'bob' => 20, 'cid' => 30, 'dee' => 40, 'eve' => 5], $this->scores());
+
+        $this->assertSame(1, $this->items($builder)->orderBy('id')->offset(2)->limit(1)->increment('score', 100));
+        $this->assertSame(['ann' => 10, 'bob' => 20, 'cid' => 130, 'dee' => 40, 'eve' => 5], $this->scores());
+    }
+
+    #[DataProvider('builders')]
+    public function testWritesHonourAJoin(string $builder): void
+    {
+        $this->pdo->exec('INSERT INTO ' . self::LINKS . " (code, label) VALUES ('x', 'yes'), ('y', 'no')");
+
+        $joined = fn() => $this->items($builder)
+            ->join(self::LINKS, self::LINKS . '.code', '=', self::ITEMS . '.grp')
+            ->where(self::LINKS . '.label', 'yes');
+
+        $joined()->update(['score' => 1]);
+        $this->assertSame(['ann' => 1, 'bob' => 20, 'cid' => 30, 'dee' => 40, 'eve' => 1], $this->scores());
+
+        $joined()->delete();
+        $this->assertSame(['bob', 'cid', 'dee'], array_keys($this->scores()));
+    }
+
+    #[DataProvider('builders')]
+    public function testCursorPaginationVisitsEveryRowOnce(string $builder): void
+    {
+        $queries = [
+            'an OR condition' => [fn() => $this->items($builder)->where('grp', 'x')->orWhere('grp', null), 'id', ['ann', 'bob', 'dee', 'eve']],
+            'its own order' => [fn() => $this->items($builder)->orderBy('score', 'DESC'), 'id', ['ann', 'bob', 'cid', 'dee', 'eve']],
+            'a qualified column' => [fn() => $this->items($builder), self::ITEMS . '.id', ['ann', 'bob', 'cid', 'dee', 'eve']],
+            'a selection without the key' => [fn() => $this->items($builder)->select('name'), 'id', ['ann', 'bob', 'cid', 'dee', 'eve']],
+        ];
+
+        foreach ($queries as $case => [$query, $column, $expected]) {
+            $seen = [];
+            $cursor = null;
+
+            for ($page = 0; $page < 5; $page++) {
+                $result = $query()->cursorPaginate(2, $column, 'asc', $cursor);
+
+                foreach ($result['data'] as $row) {
+                    $seen[] = is_array($row) ? $row['name'] : $row->name;
+                }
+
+                if (($cursor = $result['next_cursor']) === null) {
+                    break;
+                }
+
+                $this->assertMatchesRegularExpression('/^[\w-]+$/', $cursor);
+            }
+
+            $this->assertSame($expected, $seen, $case);
+        }
+    }
+
+    #[DataProvider('builders')]
+    public function testCursorsFromBeforeTheyWereUrlSafeStillWork(string $builder): void
+    {
+        $page = $this->items($builder)->cursorPaginate(2, 'id', 'asc', base64_encode(json_encode(['v' => 3])));
+
+        $this->assertCount(2, $page['data']);
+        $this->assertSame(['dee', 'eve'], array_map(fn($row) => is_array($row) ? $row['name'] : $row->name, [...$page['data']]));
+    }
+
+    #[DataProvider('builders')]
+    public function testDatesAndEnumsAreBound(string $builder): void
+    {
+        $this->pdo->exec('UPDATE ' . self::STAMPED . " SET created_at = '2025-12-25 10:00:00'");
+
+        $stamped = fn() => $builder === 'query'
+            ? new QueryBuilder($this->pdo, self::STAMPED)
+            : SharedBuilderStampedItem::query();
+
+        $this->assertSame(['ann', 'eve'], $this->names($this->items($builder)->where('grp', SharedBuilderGroup::X)->orderBy('id')));
+        $this->assertSame(['ann', 'eve'], $this->names($this->items($builder)->whereIn('grp', [SharedBuilderGroup::X])->orderBy('id')));
+        $this->assertSame(1, $stamped()->where('created_at', '>', new \DateTimeImmutable('2025-12-25 09:59:59'))->count());
+        $this->assertSame(1, $stamped()->whereDate('created_at', new \DateTimeImmutable('2025-12-25 23:00:00'))->count());
+        $this->assertSame(1, $stamped()->whereMonth('created_at', new \DateTimeImmutable('2020-12-01'))->count());
+        $this->assertSame(1, $stamped()->whereTime('created_at', '>=', new \DateTimeImmutable('2020-01-01 10:00:00'))->count());
+        $this->assertSame(0, $stamped()->whereDate('created_at', null)->count());
+        $this->assertSame(1, $stamped()->whereDate('created_at', '!=', null)->count());
+    }
+
+    #[DataProvider('builders')]
+    public function testRawConditionsWithTheSameBindingKeysKeepEveryValue(string $builder): void
+    {
+        $this->assertSame(['bob', 'cid'], $this->names(
+            $this->items($builder)->whereRaw('score > ?', ['v' => 10])->whereRaw('score < ?', ['v' => 40])->orderBy('id')
+        ));
+    }
+
+    #[DataProvider('builders')]
+    public function testGroupedQueriesUnderstandAliases(string $builder): void
+    {
+        $rows = $this->items($builder)->select('grp', 'name as label')->whereNotNull('grp')->groupBy('grp')->orderBy('grp')->get()->all();
+
+        $this->assertCount(2, $rows);
+        $this->assertSame('cid', $rows[1]['label']);
+        $this->assertSame(2, $this->items($builder)->selectRaw('UPPER(grp) as big')->whereNotNull('grp')->groupBy('big')->count());
+    }
+
+    #[DataProvider('builders')]
+    public function testStatisticsMeanTheSameOnEveryDatabase(string $builder): void
+    {
+        $this->assertEqualsWithDelta(200.0, $this->items($builder)->variance('score'), 0.001);
+        $this->assertEqualsWithDelta(14.142, $this->items($builder)->stdDev('score'), 0.001);
+        $this->assertSame(14, strlen($this->items($builder)->groupConcat('score')));
+        $this->assertSame(['ann', 'eve'], $this->names($this->items($builder)->whereLike('score', '1')->orWhereLike('score', '5')->orderBy('id')));
+    }
+
+    #[DataProvider('builders')]
+    public function testLockedQueriesCanBeAggregated(string $builder): void
+    {
+        $this->pdo->beginTransaction();
+
+        try {
+            $this->assertSame(5, $this->items($builder)->hold()->count());
+            $this->assertSame(150.0, $this->items($builder)->hold()->sum('score'));
+        } finally {
+            $this->pdo->rollBack();
+        }
+    }
+
+    #[DataProvider('builders')]
+    public function testOmitWorksOnAnAliasedTable(string $builder): void
+    {
+        $query = $builder === 'query'
+            ? new QueryBuilder($this->pdo, self::ITEMS . ' as i')
+            : SharedBuilderItem::query()->from(self::ITEMS . ' as i');
+
+        $row = $query->omit('score', 'grp')->orderBy('i.id')->get()->all()[0];
+
+        $this->assertSame(['id', 'name'], array_keys(is_array($row) ? $row : $row->getAttributes()));
+    }
+
+    #[DataProvider('builders')]
+    public function testDistinctAcceptsItsOwnQualifiedColumn(string $builder): void
+    {
+        $this->assertCount(3, $this->items($builder)->distinct(self::ITEMS . '.grp')->all());
+    }
+
+    public function testInsertDoesNotReturnTheIdOfAnotherTable(): void
+    {
+        $this->assertSame(6, (new QueryBuilder($this->pdo, self::ITEMS))->insert(['name' => 'fay']));
+
+        $id = (new QueryBuilder($this->pdo, self::LINKS))->insert(['code' => 'b']);
+
+        $this->assertSame(static::driverName() === 'sqlite' ? 2 : false, $id);
+    }
+
+    public function testIgnoringErrorsStillUpdatesExistingRows(): void
+    {
+        $links = fn() => new QueryBuilder($this->pdo, self::LINKS);
+
+        $links()->upsert([
+            ['code' => 'a', 'label' => 'one'],
+            ['code' => 'b', 'label' => 'two'],
+            ['code' => 'b', 'label' => 'three'],
+        ], 'code', ['label'], true);
+
+        $this->assertSame(
+            [['code' => 'a', 'label' => 'one'], ['code' => 'b', 'label' => 'three']],
+            $this->raw('SELECT code, label FROM ' . self::LINKS . ' ORDER BY code')
+        );
     }
 
     #[DataProvider('builders')]

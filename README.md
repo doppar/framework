@@ -10,11 +10,14 @@ Doppar isn't one package pretending to be a framework. It's a core plus a set of
 |---|---|
 | [Ai](https://github.com/doppar/ai) | AI integration, wired into the framework's own conventions. |
 | [Queue](https://github.com/doppar/queue) | Database-backed background jobs with process-isolated timeouts — a stuck job gets killed, not left to hang the worker. |
+| [Cynosure](https://github.com/doppar/cynosure) | A live dashboard for your queues, with graphs, failed job retries, worker control and alerts. |
 | [Ripple](https://github.com/doppar/ripple) | Build reactive interfaces in pure PHP. |
+| [Compass](https://github.com/doppar/compass) | Full-text search for your models. Uses your own database by default, with drivers for Meilisearch, Typesense, Elasticsearch, Algolia and TNTSearch. |
 | [Embeds](https://github.com/doppar/embeds) | Semantic search for your models. Locally-computed embeddings, no external API required. |
 | [Guard](https://github.com/doppar/guard) | Authorization — gates and policies without wiring your own. |
 | [Flarion](https://github.com/doppar/flarion) | API authentication. |
 | [Oauthic](https://github.com/doppar/oauthic) | Social login (OAuth) as a first-party package, not a community patchwork. |
+| [Foyer](https://github.com/doppar/foyer) | A complete login system — registration, two-factor authentication and an account dashboard, built with Ripple or Inertia. |
 | [Orion](https://github.com/doppar/orion) | External process orchestration — run shell commands individually, in concurrency-limited pools, or piped into pipelines. |
 | [Airbend](https://github.com/doppar/airbend) | Real-time broadcasting. |
 | [Bloom](https://github.com/doppar/bloom) | Bloom filter implementations for probabilistic set membership testing. |

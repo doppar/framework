@@ -14,13 +14,20 @@ trait InteractsWithConditionBinding
      */
     protected function tableReference(): string
     {
-        $table = trim($this->table);
+        return $this->referenceOf($this->table);
+    }
 
-        if (preg_match('/^\S+\s+(?:as\s+)?(\S+)$/i', $table, $matches)) {
-            return $matches[1];
-        }
+    /**
+     * Get the name a table is referred to by: its alias, else the table
+     *
+     * @param string $table
+     * @return string
+     */
+    protected function referenceOf(string $table): string
+    {
+        $table = trim($table);
 
-        return $table;
+        return preg_match('/^\S+\s+(?:as\s+)?(\S+)$/i', $table, $matches) ? $matches[1] : $table;
     }
 
     /**
@@ -67,7 +74,7 @@ trait InteractsWithConditionBinding
                 switch ($condition['type']) {
                     case 'RAW_WHERE':
                         $sqlParts[] = $condition['sql'];
-                        $bindings = array_merge($bindings, $condition['bindings'] ?? []);
+                        array_push($bindings, ...array_values($condition['bindings'] ?? []));
                         break;
 
                     case 'NESTED':
@@ -142,6 +149,11 @@ trait InteractsWithConditionBinding
                 // Operators reach here straight from where()/orWhere() and the
                 // date helpers, so they must be checked before interpolation.
                 $operator = $this->assertValidOperator($operator);
+
+                if (str_contains($operator, 'LIKE') && $this->getDriver() === 'pgsql') {
+                    $column .= '::text';
+                }
+
                 $sql = "{$column} {$operator} ?";
                 $bindings = [$value];
                 break;
@@ -200,10 +212,20 @@ trait InteractsWithConditionBinding
             }
         }
 
+        return [...$bindings, ...$this->getOrderBindings()];
+    }
+
+    /**
+     * Get the bindings of the ORDER BY clause
+     *
+     * @return array
+     */
+    protected function getOrderBindings(): array
+    {
+        $bindings = [];
+
         foreach ($this->orderBy as $order) {
-            if (isset($order['type']) && $order['type'] === 'RAW_ORDER_BY') {
-                array_push($bindings, ...array_values($order['bindings'] ?? []));
-            }
+            array_push($bindings, ...array_values($order['bindings'] ?? []));
         }
 
         return $bindings;
@@ -221,20 +243,6 @@ trait InteractsWithConditionBinding
     }
 
     /**
-     * Bind the values of an UPDATE or DELETE, which has no GROUP BY or ORDER BY
-     *
-     * @param PDOStatement $stmt
-     * @param array $setBindings
-     * @return void
-     */
-    protected function bindWriteValues(PDOStatement $stmt, array $setBindings = []): void
-    {
-        [, $whereBindings] = $this->buildWhereClause();
-
-        $this->bindValuesInOrder($stmt, [...array_values($setBindings), ...$whereBindings]);
-    }
-
-    /**
      * Bind values to consecutive positional placeholders
      *
      * @param PDOStatement $stmt
@@ -246,8 +254,41 @@ trait InteractsWithConditionBinding
         $index = 1;
 
         foreach ($bindings as $value) {
-            $stmt->bindValue($index++, $value, $this->getPdoParamType($value));
+            $this->bindValueAt($stmt, $index++, $value);
         }
+    }
+
+    /**
+     * Bind one value to a positional placeholder
+     *
+     * @param PDOStatement $stmt
+     * @param int $position
+     * @param mixed $value
+     * @return void
+     */
+    protected function bindValueAt(PDOStatement $stmt, int $position, mixed $value): void
+    {
+        $value = $this->normalizeBinding($value);
+
+        $stmt->bindValue($position, $value, $this->getPdoParamType($value));
+    }
+
+    /**
+     * Turn a value into one that PDO can bind
+     *
+     * @param mixed $value
+     * @return mixed
+     */
+    protected function normalizeBinding(mixed $value): mixed
+    {
+        return match (true) {
+            $value instanceof \BackedEnum => $value->value,
+            $value instanceof \UnitEnum => $value->name,
+            $value instanceof \Stringable => (string) $value,
+            $value instanceof \DateTimeInterface => $this->formatDateTime($value),
+            is_array($value) => json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+            default => $value,
+        };
     }
 
     /**
@@ -298,6 +339,10 @@ trait InteractsWithConditionBinding
      */
     protected function quoteRawValue(mixed $value): string
     {
+        if ($value instanceof \UnitEnum) {
+            $value = $this->normalizeBinding($value);
+        }
+
         return match (true) {
             $value === null => 'NULL',
             is_bool($value) => $value ? 'TRUE' : 'FALSE',

@@ -165,7 +165,12 @@ final class GrammarIdentifierTest extends TestCase
             'sqlite'  => ['sqlite', 'PRAGMA table_info(`users`)'],
             'mysql'   => ['mysql', 'DESCRIBE `users`'],
             'mariadb' => ['mariadb', 'DESCRIBE `users`'],
-            'pgsql'   => ['pgsql', "SELECT column_name FROM information_schema.columns WHERE table_name = 'users'"],
+            'pgsql'   => [
+                'pgsql',
+                "SELECT attname AS column_name FROM pg_attribute WHERE attrelid ="
+                    . " COALESCE(to_regclass('users'), to_regclass('\"users\"'))"
+                    . ' AND attnum > 0 AND NOT attisdropped ORDER BY attnum',
+            ],
         ];
     }
 
@@ -188,15 +193,12 @@ final class GrammarIdentifierTest extends TestCase
         }
     }
 
-    public function testPgsqlTableNameIsAnEscapedLiteralNotAnIdentifier(): void
+    public function testPgsqlTableNameIsLookedUpInItsOwnSchema(): void
     {
-        $sql = $this->grammarFor('pgsql')->getTableColumnsSql('main.users');
-
-        $this->assertSame(
-            "SELECT column_name FROM information_schema.columns WHERE table_name = 'main.users'",
-            $sql
+        $this->assertStringContainsString(
+            "to_regclass('main.users')",
+            $this->grammarFor('pgsql')->getTableColumnsSql('main.users')
         );
-        $this->assertStringNotContainsString('"', $sql);
     }
 
     public function testQuoteIdentifierUsesDriverSpecificQuoteCharacter(): void

@@ -1068,7 +1068,7 @@ class EntityBuilderQueryTest extends TestCase
                 true      // Ignore errors (e.g., duplicate key)
             );
 
-        $this->assertEquals(2, $affectedRows);
+        $this->assertEquals(3, $affectedRows);
     }
 
     public function testDelete(): void

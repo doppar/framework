@@ -25,7 +25,7 @@ class CollectionCast implements CastableInterface
 
         if (is_string($value) && $value !== '') {
             $decoded = json_decode($value, true);
-            $items = json_last_error() === JSON_ERROR_NONE ? $decoded : [];
+            $items = is_array($decoded) ? $decoded : [];
             return new Collection('array', $items);
         }
 
@@ -41,17 +41,17 @@ class CollectionCast implements CastableInterface
     public function set(mixed $value): mixed
     {
         if ($value instanceof Collection) {
-            return json_encode($value->all(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            return json_encode($value->all(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         }
 
         if (is_array($value)) {
-            return json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            return json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         }
 
         if (is_string($value)) {
             return $value;
         }
 
-        return json_encode($value);
+        return json_encode($value, JSON_THROW_ON_ERROR);
     }
 }

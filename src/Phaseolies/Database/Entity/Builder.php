@@ -2,7 +2,6 @@
 
 namespace Phaseolies\Database\Entity;
 
-use PDOStatement;
 use PDOException;
 use PDO;
 use Phaseolies\Database\Entity\Query\{
@@ -21,6 +20,18 @@ use Phaseolies\Database\Entity\Model;
 
 class Builder extends BaseBuilder
 {
+    /**
+     * How many parent keys one relation query may carry
+     */
+    private const PARENT_KEYS_PER_QUERY = 5000;
+
+    /**
+     * How many parent keys one UNION reads on servers without window functions
+     *
+     * @var int
+     */
+    private const PARENT_KEYS_PER_UNION = 100;
+
     use InteractsWithModelQueryProcessing;
     use InteractsWithBigDataProcessing;
     use QueryUtils;
@@ -232,15 +243,41 @@ class Builder extends BaseBuilder
     {
         $ok = true;
 
-        $this->chunkById(500, function ($models) use ($callback, &$ok) {
+        $run = function ($models) use ($callback, &$ok) {
             foreach ($models as $model) {
                 if ($callback($model) === false) {
                     $ok = false;
                 }
             }
-        });
+        };
+
+        if ($this->limit === null && $this->offset === null && $this->joins === []) {
+            $this->chunkById(500, $run);
+
+            return $ok;
+        }
+
+        foreach (array_chunk($this->matchedKeys(), 500) as $keys) {
+            $query = $this->getModel()->newQuery()->withoutSoftDeleteScope();
+            $query->withoutHooks = $this->withoutHooks;
+
+            $run($query->whereIn($this->getModel()->getKeyName(), $keys)->get());
+        }
 
         return $ok;
+    }
+
+    /**
+     * Get the primary keys of the rows this query matches
+     *
+     * @return array
+     */
+    private function matchedKeys(): array
+    {
+        $query = $this->withoutEagerLoad();
+        $query->fields = ["{$this->tableReference()}.{$this->getModel()->getKeyName()} as doppar_key"];
+
+        return array_values(array_unique(array_column(iterator_to_array($query->fetchRows(), false), 'doppar_key')));
     }
 
     /**
@@ -283,7 +320,7 @@ class Builder extends BaseBuilder
      */
     private function firstMatching(array $attributes): ?Model
     {
-        $query = clone $this;
+        $query = (clone $this)->groupConditions();
 
         foreach ($attributes as $field => $value) {
             $query->where($field, $value);
@@ -408,22 +445,12 @@ class Builder extends BaseBuilder
         }
 
         $model = $this->getModel();
-
-        if (!method_exists($model, $relation)) {
-            throw new \BadMethodCallException("Relationship {$relation} does not exist on model " . get_class($model));
-        }
-
-        $relationQuery = $model->$relation();
-        $relationType = $model->getLastRelationType();
-        $relatedModel = $model->getLastRelatedModel();
-
+        $relatedQuery = $this->subqueryFor($model, $relation, $callback);
         $bindings = [];
 
-        if ($relationType === 'bindToMany') {
-            $subquery = $this->buildManyToManySubquery($model, $relatedModel, $callback, $bindings);
-        } else {
-            $subquery = $this->buildDirectRelationshipSubquery($model, $relatedModel, $callback, $bindings);
-        }
+        $subquery = $model->getLastRelationType() === 'bindToMany'
+            ? $this->buildManyToManySubquery($model, $relatedQuery, $callback !== null, $bindings)
+            : $this->buildDirectRelationshipSubquery($model, $relatedQuery, $bindings);
 
         $subquery .= ' LIMIT 1';
 
@@ -441,18 +468,18 @@ class Builder extends BaseBuilder
      * Build subquery for many-to-many relationships
      *
      * @param Model $model
-     * @param mixed $relatedModel
-     * @param callable|null $callback
+     * @param self $relatedQuery
+     * @param bool $constrained
      * @param array $bindings
      * @return string
      */
-    private function buildManyToManySubquery(Model $model, mixed $relatedModel, ?callable $callback, array &$bindings): string
+    private function buildManyToManySubquery(Model $model, self $relatedQuery, bool $constrained, array &$bindings): string
     {
         $pivotTable = $model->getLastPivotTable();
         $foreignKey = $model->getLastForeignKey();
         $relatedKey = $model->getLastRelatedKey();
-        $relatedTable = (new $relatedModel())->getTable();
-        $relatedPrimaryKey = (new $relatedModel())->getKeyName();
+        $relatedTable = $relatedQuery->table;
+        $relatedPrimaryKey = $relatedQuery->getModel()->getKeyName();
 
         $quote = fn($identifier) => $this->quoteIdentifier($identifier);
 
@@ -460,21 +487,18 @@ class Builder extends BaseBuilder
         [$pivotSql, $pivot] = $this->subqueryTable($pivotTable, $usedNames);
         [$relatedSql, $related] = $this->subqueryTable($relatedTable, $usedNames);
 
-        $relatedQuery = $this->buildRelatedSubqueryScope($relatedModel, $callback);
         $softDeleteConstraint = $relatedQuery->compileSoftDeleteConstraint($related);
 
         $subquery = "SELECT 1 FROM {$pivotSql}";
 
-        // Join the related table when its columns are needed
-        if ($callback || $softDeleteConstraint !== null) {
-            $subquery .= " INNER JOIN {$relatedSql} ON {$quote($pivot)}.{$quote($relatedKey)} = {$quote($related)}.{$quote($relatedPrimaryKey)}";
+        if ($constrained || $softDeleteConstraint !== null || $relatedQuery->conditions !== [] || $relatedQuery->joins !== []) {
+            $subquery .= " INNER JOIN {$relatedSql} ON {$quote($pivot)}.{$quote($relatedKey)} = {$quote($related)}.{$quote($relatedPrimaryKey)}"
+                . $relatedQuery->compileJoins();
         }
 
         $subquery .= " WHERE {$quote($pivot)}.{$quote($foreignKey)} = {$quote($this->tableReference())}.{$quote($model->getKeyName())}";
 
-        if ($callback) {
-            $subquery .= $this->compileCallbackConditions($relatedQuery, $relatedTable, $bindings, $related);
-        }
+        $subquery .= $this->compileRelatedConditions($relatedQuery, [$relatedTable => $related, $pivotTable => $pivot], $related, $bindings);
 
         if ($softDeleteConstraint !== null) {
             $subquery .= " AND {$softDeleteConstraint}";
@@ -487,30 +511,25 @@ class Builder extends BaseBuilder
      * Build subquery for one-to-one and one-to-many relationships
      *
      * @param Model $model
-     * @param mixed $relatedModel
-     * @param callable|null $callback
+     * @param self $relatedQuery
      * @param array $bindings
      * @return string
      */
-    private function buildDirectRelationshipSubquery(Model $model, mixed $relatedModel, ?callable $callback, array &$bindings): string
+    private function buildDirectRelationshipSubquery(Model $model, self $relatedQuery, array &$bindings): string
     {
         $foreignKey = $model->getLastForeignKey();
         $localKey = $model->getLastLocalKey();
-        $relatedTable = (new $relatedModel())->getTable();
+        $relatedTable = $relatedQuery->table;
 
         $quote = fn($identifier) => $this->quoteIdentifier($identifier);
 
         $usedNames = [$this->tableReference()];
         [$relatedSql, $related] = $this->subqueryTable($relatedTable, $usedNames);
 
-        $relatedQuery = $this->buildRelatedSubqueryScope($relatedModel, $callback);
-
-        $subquery = "SELECT 1 FROM {$relatedSql}"
+        $subquery = "SELECT 1 FROM {$relatedSql}{$relatedQuery->compileJoins()}"
             . " WHERE {$quote($related)}.{$quote($foreignKey)} = {$quote($this->tableReference())}.{$quote($localKey)}";
 
-        if ($callback) {
-            $subquery .= $this->compileCallbackConditions($relatedQuery, $relatedTable, $bindings, $related);
-        }
+        $subquery .= $this->compileRelatedConditions($relatedQuery, [$relatedTable => $related], $related, $bindings);
 
         if (($softDeleteConstraint = $relatedQuery->compileSoftDeleteConstraint($related)) !== null) {
             $subquery .= " AND {$softDeleteConstraint}";
@@ -548,37 +567,38 @@ class Builder extends BaseBuilder
     }
 
     /**
-     * Build a query for the related model and run the user's callback on it,
-     * so the subquery can read back its conditions and trashed mode.
+     * Get the query of a relation to build a subquery from, with the user's callback applied
      *
-     * @param mixed $relatedModel
+     * @param Model $model
+     * @param string $relation
      * @param callable|null $callback
      * @return self
      */
-    private function buildRelatedSubqueryScope(mixed $relatedModel, ?callable $callback): self
+    private function subqueryFor(Model $model, string $relation, ?callable $callback = null): self
     {
-        $relatedQuery = $relatedModel::query($this->connectionName);
+        $query = $this->relationQuery($model, $relation);
+        $query->pdo = $this->pdo;
+        $query->connectionName = $this->connectionName;
 
-        if ($callback) {
-            $callback($relatedQuery);
-        }
+        $this->constrainRelated($query, $callback);
 
-        return $relatedQuery;
+        return $query;
     }
 
     /**
-     * Compile the conditions a callback added to a related query into an
-     * " AND (...)" fragment for a hand-built subquery.
+     * Compile the conditions of a related query into an " AND (...)" fragment
+     * for a hand-built subquery.
      *
      * @param self $relatedQuery
-     * @param string $relatedTable
+     * @param array<string, string> $references
+     * @param string $related
      * @param array $bindings
-     * @param string|null $reference
      * @return string
      */
-    private function compileCallbackConditions(self $relatedQuery, string $relatedTable, array &$bindings, ?string $reference = null): string
+    private function compileRelatedConditions(self $relatedQuery, array $references, string $related, array &$bindings): string
     {
-        $this->qualifyConditionColumns($relatedQuery, $relatedTable, $reference ?? $relatedTable);
+        $relatedQuery->withoutGrouping();
+        $this->qualifyColumns($relatedQuery, $references, $related);
 
         [$whereSql, $whereBindings] = $relatedQuery->buildConditionWhereClause();
 
@@ -592,78 +612,57 @@ class Builder extends BaseBuilder
     }
 
     /**
-     * Qualify the column names of a query's conditions, including those of
-     * nested groups, with the name the subquery refers to the table by
+     * Qualify the column names of a query, including those of nested groups,
+     * with the names that its tables are referred to by.
      *
      * @param self $query
-     * @param string $table
-     * @param string $reference
+     * @param array<string, string> $references
+     * @param string $default
+     * @param array<int, string>|null $only
      * @return void
      */
-    private function qualifyConditionColumns(self $query, string $table, string $reference): void
+    private function qualifyColumns(self $query, array $references, string $default, ?array $only = null): void
     {
+        $qualify = function (string $column) use ($references, $default, $only): string {
+            if (preg_match('/^[A-Za-z_]\w*$/', $column)) {
+                return $only === null || in_array($column, $only, true) ? "{$default}.{$column}" : $column;
+            }
+
+            if (preg_match('/^([A-Za-z_]\w*)\.([A-Za-z_]\w*)$/', $column, $parts)) {
+                return ($references[$parts[1]] ?? $parts[1]) . '.' . $parts[2];
+            }
+
+            return $column;
+        };
+
         foreach ($query->conditions as &$condition) {
             $type = $condition['type'] ?? null;
 
             if ($type === 'NESTED') {
-                $this->qualifyConditionColumns($condition['query'], $table, $reference);
+                $condition['query'] = clone $condition['query'];
+                $this->qualifyColumns($condition['query'], $references, $default, $only);
+            } elseif (isset($condition['part'])) {
+                $condition['column'] = $qualify($condition['column']);
+                $condition[1] = $this->timeframeExpression($condition['column'], $condition['part']);
             } elseif ($type === null && is_string($condition[1] ?? null)) {
-                if (preg_match('/^[A-Za-z_]\w*$/', $condition[1])) {
-                    $condition[1] = $this->quoteIdentifier("{$reference}.{$condition[1]}");
-                } elseif (preg_match('/^([A-Za-z_]\w*)\.([A-Za-z_]\w*)$/', $condition[1], $parts)) {
-                    $qualifier = $parts[1] === $table ? $reference : $parts[1];
-                    $condition[1] = $this->quoteIdentifier("{$qualifier}.{$parts[2]}");
-                }
-            }
-        }
-    }
-
-    /**
-     * Format conditions with AND/OR.
-     *
-     * @param array $conditionStrings
-     * @return array
-     */
-    protected function formatConditions(array $conditionStrings): array
-    {
-        $formattedConditions = [];
-
-        foreach ($this->conditions as $index => $condition) {
-            // Handle nested conditions
-            $hasType = isset($condition['type']);
-
-            if ($hasType) {
-                // Handle nested conditions
-                if ($condition['type'] === 'NESTED') {
-                    if ($index > 0) {
-                        $formattedConditions[] = $condition['boolean'] ?? 'AND';
-                    }
-                    $formattedConditions[] = $conditionStrings[$index];
-                }
-                // Handle EXISTS/NOT EXISTS conditions
-                elseif (in_array($condition['type'], ['EXISTS', 'NOT EXISTS'])) {
-                    if ($index > 0) {
-                        $formattedConditions[] = $condition['boolean'] ?? 'AND';
-                    }
-                    $formattedConditions[] = $conditionStrings[$index];
-                }
-                // Handle raw conditions
-                elseif ($condition['type'] === 'RAW_WHERE') {
-                    if ($index > 0) {
-                        $formattedConditions[] = $condition['boolean'];
-                    }
-                    $formattedConditions[] = $conditionStrings[$index];
-                }
-            } else {
-                // For regular conditions (without 'type' key)
-                if ($index > 0) {
-                    $formattedConditions[] = $condition[0]; // AND/OR
-                }
-                $formattedConditions[] = $conditionStrings[$index];
+                $column = $qualify($condition[1]);
+                $condition[1] = str_contains($column, '.') && preg_match('/^[\w.]+$/', $column)
+                    ? $this->quoteIdentifier($column)
+                    : $column;
             }
         }
 
-        return $formattedConditions;
+        unset($condition);
+
+        foreach ($query->orderBy as &$order) {
+            if (!isset($order['type'])) {
+                $order[0] = $qualify($order[0]);
+            }
+        }
+
+        unset($order);
+
+        $query->groupBy = array_map($qualify, $query->groupBy);
     }
 
     /**
@@ -717,7 +716,6 @@ class Builder extends BaseBuilder
     private function hydrate(array $row, array $encrypted = []): object
     {
         $model = new $this->modelClass($row);
-        $model->setOriginalAttributes($model->getAttributes());
 
         if ($this->withoutHooks) {
             $model->withoutHook();
@@ -727,11 +725,8 @@ class Builder extends BaseBuilder
             $model->setConnectionName($this->connectionName);
         }
 
-        foreach ($encrypted as $attribute) {
-            $model->$attribute = $model->$attribute
-                ? encrypt($model->$attribute)
-                : $model->$attribute;
-        }
+        $this->encryptModelAttributes($model, $encrypted);
+        $model->setOriginalAttributes($model->getAttributes());
 
         return $model;
     }
@@ -741,7 +736,7 @@ class Builder extends BaseBuilder
      *
      * @return array
      */
-    private function attributesToEncrypt(): array
+    protected function attributesToEncrypt(): array
     {
         return $this->needsEncryption() && $this->takeWithoutEncryption
             ? $this->getEncryptedAttributes()
@@ -804,9 +799,11 @@ class Builder extends BaseBuilder
     protected function encryptModelAttributes($model, array $attributes): void
     {
         foreach ($attributes as $attribute) {
-            $model->$attribute = $model->$attribute
-                ? encrypt($model->$attribute)
-                : $model->$attribute;
+            if (in_array($model->getAttributes()[$attribute] ?? null, [null, ''], true)) {
+                continue;
+            }
+
+            $model->$attribute = encrypt($model->$attribute);
         }
     }
 
@@ -839,9 +836,7 @@ class Builder extends BaseBuilder
             );
         }
 
-        if (!is_array($ids)) {
-            $ids = [$ids];
-        }
+        $ids = is_array($ids) ? $ids : [$ids];
 
         foreach (array_keys($pivotData) as $column) {
             $this->assertValidWriteIdentifier($column);
@@ -849,29 +844,30 @@ class Builder extends BaseBuilder
 
         $this->assertPivotDataDoesNotOverrideRelationshipKeys($pivotData, $foreignKey, $relatedKey);
 
-        $rows = 0;
-        $connection = $this->getConnection();
-
-        foreach ($ids as $id) {
-            $data = array_merge([
-                $foreignKey => $parentKey,
-                $relatedKey => $id
-            ], $pivotData);
-
-            $columns = implode(', ', $this->wrapColumns(array_keys($data)));
-            $placeholders = implode(', ', array_fill(0, count($data), '?'));
-            $sql = "INSERT INTO {$this->wrapTable($pivotTable)} ({$columns}) VALUES ({$placeholders})";
-
-            try {
-                $stmt = $connection->prepare($sql);
-                $stmt->execute(array_values($data));
-                $rows += $stmt->rowCount();
-            } catch (\PDOException $e) {
-                throw new \RuntimeException("Failed to create relationship: " . $e->getMessage());
-            }
+        if ($ids === []) {
+            return 0;
         }
 
-        return $rows;
+        $columns = implode(', ', $this->wrapColumns([$foreignKey, $relatedKey, ...array_keys($pivotData)]));
+        $placeholders = implode(', ', array_fill(0, count($pivotData) + 2, '?'));
+        $sql = "INSERT INTO {$this->wrapTable($pivotTable)} ({$columns}) VALUES ({$placeholders})";
+
+        try {
+            return $this->atomically(function () use ($sql, $ids, $parentKey, $pivotData) {
+                $stmt = $this->pdo->prepare($sql);
+                $rows = 0;
+
+                foreach ($ids as $id) {
+                    $this->bindValuesInOrder($stmt, [$parentKey, $id, ...array_values($pivotData)]);
+                    $stmt->execute();
+                    $rows += $stmt->rowCount();
+                }
+
+                return $rows;
+            });
+        } catch (\PDOException $e) {
+            throw new \RuntimeException("Failed to create relationship: " . $e->getMessage());
+        }
     }
 
     /**
@@ -910,8 +906,10 @@ class Builder extends BaseBuilder
         $params = [$parentKey];
 
         if (!is_null($ids)) {
-            if (!is_array($ids)) {
-                $ids = [$ids];
+            $ids = is_array($ids) ? array_values($ids) : [$ids];
+
+            if ($ids === []) {
+                return 0;
             }
 
             $placeholders = implode(',', array_fill(0, count($ids), '?'));
@@ -921,7 +919,9 @@ class Builder extends BaseBuilder
 
         try {
             $stmt = $connection->prepare($sql);
-            $stmt->execute($params);
+            $this->bindValuesInOrder($stmt, $params);
+            $stmt->execute();
+
             return $stmt->rowCount();
         } catch (\PDOException $e) {
             throw new \RuntimeException("Failed to unlink relationship: " . $e->getMessage());
@@ -961,33 +961,38 @@ class Builder extends BaseBuilder
             $this->assertPivotDataDoesNotOverrideRelationshipKeys($pivotData, $foreignKey, $relatedKey);
         }
 
-        $currentIds = $this->getCurrentRelatedIds($pivotTable, $foreignKey, $relatedKey, $parentKey);
+        return $this->atomically(function () use ($ids, $detaching, $pivotTable, $foreignKey, $relatedKey, $parentKey) {
+            $currentIds = $this->getCurrentRelatedIds($pivotTable, $foreignKey, $relatedKey, $parentKey);
 
-        $changes = [
-            'attached' => [],
-            'detached' => [],
-            'updated' => []
-        ];
+            $changes = [
+                'attached' => [],
+                'detached' => [],
+                'updated' => []
+            ];
 
-        if ($detaching) {
-            $detachIds = array_diff($currentIds, array_keys($ids));
-            if (!empty($detachIds)) {
-                $this->unlink($detachIds);
-                $changes['detached'] = $detachIds;
+            if ($detaching) {
+                $detachIds = array_diff($currentIds, array_keys($ids));
+
+                if (!empty($detachIds)) {
+                    $this->unlink($detachIds);
+                    $changes['detached'] = $detachIds;
+                }
             }
-        }
 
-        foreach ($ids as $id => $pivotData) {
-            if (!in_array($id, $currentIds)) {
-                $this->link([$id], $pivotData);
-                $changes['attached'][$id] = $pivotData;
-            } elseif (!empty($pivotData)) {
-                $this->updatePivot($id, $pivotData, $pivotTable, $foreignKey, $relatedKey, $parentKey);
-                $changes['updated'][$id] = $pivotData;
+            $linked = array_map(strval(...), $currentIds);
+
+            foreach ($ids as $id => $pivotData) {
+                if (!in_array((string) $id, $linked, true)) {
+                    $this->link([$id], $pivotData);
+                    $changes['attached'][$id] = $pivotData;
+                } elseif (!empty($pivotData)) {
+                    $this->updatePivot($id, $pivotData, $pivotTable, $foreignKey, $relatedKey, $parentKey);
+                    $changes['updated'][$id] = $pivotData;
+                }
             }
-        }
 
-        return $changes;
+            return $changes;
+        });
     }
 
     /**
@@ -1060,13 +1065,7 @@ class Builder extends BaseBuilder
             $this->assertValidWriteIdentifier($key);
             $this->assertPivotDataDoesNotOverrideRelationshipKeys([$key => $value], $foreignKey, $relatedKey);
             $sets[] = "{$this->wrapColumn($key)} = ?";
-            if ($value instanceof \DateTimeInterface) {
-                $params[] = $value->format('Y-m-d H:i:s') . ($value->format('u') !== '000000'
-                    ? '.' . $value->format('u')
-                    : '');
-            } else {
-                $params[] = $value;
-            }
+            $params[] = $value;
         }
 
         $params[] = $parentKey;
@@ -1076,7 +1075,8 @@ class Builder extends BaseBuilder
             " WHERE {$this->wrapColumn($foreignKey)} = ? AND {$this->wrapColumn($relatedKey)} = ?";
 
         $stmt = $connection->prepare($sql);
-        $stmt->execute($params);
+        $this->bindValuesInOrder($stmt, $params);
+        $stmt->execute();
 
         return $stmt->rowCount();
     }
@@ -1132,7 +1132,12 @@ class Builder extends BaseBuilder
      */
     protected function eagerLoadRelations(Collection $collection): void
     {
-        foreach ($this->eagerLoad as $relation => $constraint) {
+        $relations = $this->eagerLoad;
+
+        uksort($relations, fn($a, $b) => [str_starts_with($a, 'count:'), substr_count($a, '.')]
+            <=> [str_starts_with($b, 'count:'), substr_count($b, '.')]);
+
+        foreach ($relations as $relation => $constraint) {
             // Check if this is a count relation
             if (str_starts_with($relation, 'count:')) {
                 $actualRelation = substr($relation, 6);
@@ -1183,7 +1188,7 @@ class Builder extends BaseBuilder
     }
 
     /**
-     * Load a relationship onto the model(s)
+     * Load relationships along with the results of the query
      *
      * @param string|array $relations
      * @param callable|null $callback
@@ -1195,23 +1200,26 @@ class Builder extends BaseBuilder
             $relations = [$relations];
         }
 
-        // Convert single model to collection
-        $models = $this instanceof Collection
-            ? $this
-            : new Collection($this->modelClass, [$this]);
-
         foreach ($relations as $key => $value) {
-            $relation = is_string($key) ? $key : $value;
-            $constraint = $this->isCallback($value) ? $value : $callback;
-
-            if (str_contains($relation, '.')) {
-                $this->loadNestedRelations($models, $relation, $constraint);
-            } else {
-                $this->loadRelation($models, $relation, $constraint);
-            }
+            $this->embed(
+                is_string($key) ? $key : $value,
+                $this->isCallback($value) ? $value : $callback
+            );
         }
 
         return $this;
+    }
+
+    /**
+     * Load the embedded relationships onto models that were already read
+     *
+     * @internal
+     * @param array<int, Model> $models
+     * @return void
+     */
+    public function loadOnto(array $models): void
+    {
+        $this->eagerLoadRelations(new Collection($this->modelClass, $models));
     }
 
     /**
@@ -1249,11 +1257,17 @@ class Builder extends BaseBuilder
     {
         $key = $this->getModel()->getKeyName();
 
-        if (is_array($id)) {
-            return $this->whereIn($key, $id)->get();
+        $query = (clone $this)->groupConditions();
+
+        if ($query->joins !== []) {
+            $key = "{$this->tableReference()}.{$key}";
         }
 
-        return $this->where($key, $id)->first();
+        if (is_array($id)) {
+            return $query->whereIn($key, $id)->get();
+        }
+
+        return $query->where($key, $id)->first();
     }
 
     /**
@@ -1267,48 +1281,28 @@ class Builder extends BaseBuilder
      */
     public function purge(...$ids): int
     {
-        $ids = is_array($ids[0]) ? $ids[0] : $ids;
+        $ids = is_array($ids[0] ?? null) ? array_values($ids[0]) : $ids;
 
         if (empty($ids)) {
             return 0;
         }
 
-        $model = $this->getModel();
-        $primaryKey = $this->wrapColumn($model->getKeyName());
+        $reference = $this->joins === [] ? '' : $this->tableReference() . '.';
+        $query = (clone $this)->groupConditions();
+        $query->whereIn($reference . $this->getModel()->getKeyName(), $ids);
 
-        $placeholders = implode(',', array_fill(0, count($ids), '?'));
-        $bindings = $ids;
-
-        if ($this->shouldSoftDelete()) {
-            $column = $this->wrapColumn($this->getSoftDeleteColumn());
-            $sets = ["{$column} = ?"];
-            $now = (string) now();
-            $bindings = [$now];
-
-            if ($model->usesTimestamps()) {
-                $sets[] = 'updated_at = ?';
-                $bindings[] = $now;
-            }
-
-            $sql = "UPDATE {$this->wrapTable($this->table)} SET " . implode(', ', $sets)
-                . " WHERE {$primaryKey} IN ({$placeholders}) AND {$column} IS NULL";
-            $bindings = array_merge($bindings, $ids);
-        } else {
-            $sql = "DELETE FROM {$this->wrapTable($this->table)} WHERE {$primaryKey} IN ({$placeholders})";
+        if (!$this->shouldSoftDelete()) {
+            return $query->runWrite()->rowCount();
         }
 
-        try {
-            $stmt = $this->pdo->prepare($sql);
+        $column = $this->getSoftDeleteColumn();
+        $attributes = [$column => (string) now()];
 
-            foreach (array_values($bindings) as $index => $value) {
-                $stmt->bindValue($index + 1, $value, $this->getPdoParamType($value));
-            }
-
-            $stmt->execute();
-            return $stmt->rowCount();
-        } catch (PDOException $e) {
-            throw new PDOException("Database error: " . $e->getMessage());
+        if ($this->getModel()->usesTimestamps()) {
+            $attributes['updated_at'] = $attributes[$column];
         }
+
+        return $query->whereNull($reference . $column)->runUpdate($attributes)->rowCount();
     }
 
     /**
@@ -1321,161 +1315,361 @@ class Builder extends BaseBuilder
      */
     protected function loadRelation(Collection $collection, string $relation, $constraint = null): void
     {
-        $models = $collection->all();
-        $firstModel = $models[0] ?? null;
+        foreach ($this->relationQueries($collection->all(), $relation) as [$query, $models]) {
+            $this->constrainRelated($query, is_callable($constraint) ? $constraint : null);
 
-        if (!$firstModel || !method_exists($firstModel, $relation)) {
-            return;
+            $owner = $models[0];
+            $relationType = $owner->getLastRelationType();
+            $foreignKey = $owner->getLastForeignKey();
+
+            if ($relationType === 'bindToMany') {
+                $this->loadManyToManyRelation($models, $relation, $query);
+                continue;
+            }
+
+            $localKey = $owner->getLastLocalKey();
+            $this->ensureRequiredKeysInSelection($query, $foreignKey, $query->getModel()->getKeyName());
+
+            $grouped = [];
+
+            foreach ($query->getForParents("{$query->tableReference()}.{$foreignKey}", $this->parentKeys($models, $localKey)) as $related) {
+                $grouped[$this->relationKey($related->{$foreignKey})][] = $related;
+            }
+
+            foreach ($models as $model) {
+                $items = $grouped[$this->relationKey($model->{$localKey})] ?? [];
+
+                $model->setRelation(
+                    $relation,
+                    $relationType === 'linkOne' || $relationType === 'bindTo'
+                        ? ($items[0] ?? null)
+                        : new Collection($query->modelClass, $items)
+                );
+            }
         }
+    }
 
-        $firstModel->$relation();
-        $relationType = $firstModel->getLastRelationType();
-        $relatedModel = $firstModel->getLastRelatedModel();
-        $foreignKey = $firstModel->getLastForeignKey();
-        $localKey = $firstModel->getLastLocalKey();
+    /**
+     * Load a many to many relation, along with the pivot row of each related model
+     *
+     * @param array<int, Model> $models
+     * @param string $relation
+     * @param self $query
+     * @return void
+     */
+    private function loadManyToManyRelation(array $models, string $relation, self $query): void
+    {
+        $foreignKey = $models[0]->getLastForeignKey();
+        $pivotTable = $models[0]->getLastPivotTable();
+        $pivotColumns = $query->getTableColumns($pivotTable);
+        $related = $query->tableReference();
 
-        if ($relationType === 'bindToMany') {
-            $this->loadManyToManyRelation($collection, $relation, $constraint);
-            return;
-        }
+        $this->joinPivot($query, $models[0], $pivotColumns);
 
-        $keys = array_map(fn($model) => $model->{$localKey}, $models);
-        $relatedModelInstance = app($relatedModel);
+        $query->fields = [
+            ...array_map(
+                fn($field) => preg_match('/^(?:\*|\w+(?:\s+as\s+\w+)?)$/i', $field) ? "{$related}.{$field}" : $field,
+                $query->fields
+            ),
+            ...array_map(fn($column) => "{$pivotTable}.{$column} as pivot_{$column}", $pivotColumns),
+        ];
 
-        // For linkOne/bindTo relations, the foreignKey is on the related table
-        // For linkMany relations, the foreignKey is also on the related table
-        $query = $relatedModelInstance->query()->whereIn($foreignKey, $keys);
-
-        // Apply constraint (which may include column selection)
-        if (is_callable($constraint)) {
-            $constraint($query);
-        }
-
-        // Ensure foreign key and primary key are always included
-        $this->ensureRequiredKeysInSelection($query, $foreignKey, $relatedModelInstance->getKeyName());
-
-        $results = $query->get();
+        $keyName = $models[0]->getKeyName();
         $grouped = [];
 
-        foreach ($results as $result) {
-            $grouped[$result->{$foreignKey}][] = $result;
+        foreach ($query->getForParents("{$pivotTable}.{$foreignKey}", $this->parentKeys($models, $keyName)) as $result) {
+            $pivot = [];
+
+            foreach ($pivotColumns as $column) {
+                $pivot[$column] = $result["pivot_{$column}"];
+                unset($result["pivot_{$column}"]);
+            }
+
+            $result->setAttribute('pivot', (object) $pivot);
+            $grouped[$this->relationKey($pivot[$foreignKey])][] = $result;
         }
 
         foreach ($models as $model) {
-            $key = $model->{$localKey};
-            $relatedItems = $key === null ? [] : ($grouped[$key] ?? []);
-
             $model->setRelation(
                 $relation,
-                $relationType === 'linkOne' || $relationType === 'bindTo'
-                    ? ($relatedItems[0] ?? null)
-                    : new Collection($relatedModel, $relatedItems)
+                new Collection($query->modelClass, $grouped[$this->relationKey($model->{$keyName})] ?? [])
             );
         }
     }
 
     /**
-     * Load many to many relations
+     * Join the pivot table of a many to many relation to the query for its related models
      *
-     * @param Collection $collection
-     * @param string $relation
-     * @param null $constraint
+     * @param self $query
+     * @param Model $owner
+     * @param array<int, string>|null $pivotColumns
      * @return void
      */
-    protected function loadManyToManyRelation(Collection $collection, string $relation, $constraint = null): void
+    private function joinPivot(self $query, Model $owner, ?array $pivotColumns = null): void
     {
-        $models = $collection->all();
-        $firstModel = $models[0] ?? null;
+        $pivotTable = $owner->getLastPivotTable();
+        $related = $query->tableReference();
 
-        if (!$firstModel || !method_exists($firstModel, $relation)) {
-            return;
-        }
-
-        $firstModel->$relation();
-        $relatedModel = $firstModel->getLastRelatedModel();
-        $foreignKey = $firstModel->getLastForeignKey();
-        $relatedKey = $firstModel->getLastRelatedKey();
-        $pivotTable = $firstModel->getLastPivotTable();
-
-        $keys = array_map(fn($model) => $model->getKey(), $models);
-        $relatedModelInstance = new $relatedModel();
-
-        $pivotColumns = $this->getTableColumns($pivotTable);
-        $pivotSelects = array_map(function ($column) use ($pivotTable) {
-            return "{$pivotTable}.{$column} as pivot_{$column}";
-        }, $pivotColumns);
-
-        // Check if constraint specifies columns
-        $hasCustomSelect = false;
-        $selectedColumns = null;
-
-        if (is_callable($constraint)) {
-            $inspectQuery = $relatedModelInstance->query();
-            $constraint($inspectQuery);
-
-            if ($inspectQuery->fields !== ['*']) {
-                $hasCustomSelect = true;
-                $selectedColumns = array_map(function ($field) use ($relatedModelInstance) {
-                    if (strpos($field, '.') === false) {
-                        return "{$relatedModelInstance->getTable()}.{$field}";
-                    }
-                    return $field;
-                }, $inspectQuery->fields);
-            }
-        }
-
-        $query = $relatedModelInstance->query();
-
-        if ($hasCustomSelect) {
-            $query->select(array_merge($selectedColumns, $pivotSelects));
-        } else {
-            $query->select(array_merge(
-                ["{$relatedModelInstance->getTable()}.*"],
-                $pivotSelects
-            ));
-        }
+        $shared = array_intersect($pivotColumns ?? $query->getTableColumns($pivotTable), $query->getTableColumns());
+        $this->qualifyColumns($query, [$related => $related], $related, $shared);
 
         $query->join(
             $pivotTable,
-            "{$pivotTable}.{$relatedKey}",
+            "{$pivotTable}.{$owner->getLastRelatedKey()}",
             '=',
-            "{$relatedModelInstance->getTable()}.{$relatedModelInstance->getKeyName()}"
-        )->whereIn("{$pivotTable}.{$foreignKey}", $keys);
+            "{$related}.{$query->getModel()->getKeyName()}"
+        );
+    }
 
-        // Apply non-select conditions from the already-executed inspectQuery
-        if (is_callable($constraint)) {
-            foreach ($inspectQuery->conditions as $condition) {
-                // Skip the whereIn we added for keys
-                $query->conditions[] = $condition;
-            }
-            foreach ($inspectQuery->orderBy as $order) {
-                $query->orderBy[] = $order;
-            }
-            if ($inspectQuery->limit !== null) {
-                $query->limit($inspectQuery->limit);
-            }
+    /**
+     * Get the queries that load a relation, each with the models it is for.
+     *
+     * @param array<int, Model> $models
+     * @param string $relation
+     * @return array<int, array{0: self, 1: array<int, Model>}>
+     */
+    private function relationQueries(array $models, string $relation): array
+    {
+        $first = $models[0] ?? null;
+
+        if (!$first || !method_exists($first, $relation)) {
+            return [];
         }
 
-        $results = $query->get();
-        $grouped = [];
+        $query = $this->relationQuery($first, $relation);
 
-        foreach ($results as $result) {
-            $pivot = [];
-            foreach ($pivotColumns as $column) {
-                $pivot[$column] = $result["pivot_{$column}"];
-                unset($result["pivot_{$column}"]);
-            }
-            $result->pivot = (object) $pivot;
-            $grouped[$pivot[$foreignKey]][] = $result;
+        if (
+            $query->fields === ['*'] && $query->conditions === [] && $query->joins === [] && $query->orderBy === []
+            && $query->groupBy === [] && $query->limit === null && $query->offset === null && $query->eagerLoad === []
+        ) {
+            return [[$query, $models]];
         }
+
+        $queries = [];
 
         foreach ($models as $model) {
-            $key = $model->getKey();
-            $model->setRelation(
-                $relation,
-                new Collection($relatedModel, $grouped[$key] ?? [])
-            );
+            $query = $this->relationQuery($model, $relation);
+            $signature = $query->toSql() . "\0" . serialize(array_map($this->normalizeBinding(...), $query->getSelectBindings()));
+
+            $queries[$signature][0] ??= $query;
+            $queries[$signature][1][] = $model;
         }
+
+        return array_values($queries);
+    }
+
+    /**
+     * Get the query of a relation as its method defines it, without the tie to one model
+     *
+     * @param Model $model
+     * @param string $relation
+     * @return self
+     * @throws \BadMethodCallException
+     */
+    private function relationQuery(Model $model, string $relation): self
+    {
+        $query = method_exists($model, $relation) ? $model->$relation() : null;
+
+        if (!$query instanceof self) {
+            throw new \BadMethodCallException("Relationship {$relation} does not exist on model " . get_class($model));
+        }
+
+        $query->relationScope = null;
+
+        return $query;
+    }
+
+    /**
+     * Run a constraint callback, keeping its conditions apart from the relation's own
+     *
+     * @param self $query
+     * @param callable|null $constraint
+     * @return void
+     */
+    private function constrainRelated(self $query, ?callable $constraint): void
+    {
+        if ($constraint === null) {
+            return;
+        }
+
+        $own = $query->groupConditions()->conditions;
+        $query->conditions = [];
+
+        $constraint($query);
+
+        if ($own !== []) {
+            $query->conditions = [...$own, ...$query->groupConditions()->conditions];
+        }
+    }
+
+    /**
+     * Get the distinct values that tie the models to their related rows
+     *
+     * @param array<int, Model> $models
+     * @param string $column
+     * @return array
+     */
+    private function parentKeys(array $models, string $column): array
+    {
+        $keys = [];
+
+        foreach ($models as $model) {
+            $value = $model->{$column};
+
+            if ($value !== null) {
+                $keys[$this->relationKey($value)] = $value;
+            }
+        }
+
+        return array_values($keys);
+    }
+
+    /**
+     * Get the array key that related rows are grouped by for a column value
+     *
+     * @param mixed $value
+     * @return string
+     */
+    private function relationKey(mixed $value): string
+    {
+        return (string) $this->normalizeBinding($value);
+    }
+
+    /**
+     * Get the rows whose column holds one of the parent keys, reading the keys in chunks
+     *
+     * @param string $column
+     * @param array $keys
+     * @return \Generator<int, Model>
+     */
+    private function getForParents(string $column, array $keys): \Generator
+    {
+        foreach (array_chunk($keys, self::PARENT_KEYS_PER_QUERY) as $chunk) {
+            yield from $this->scopedToParents($column, $chunk)->getPerParent($column, count($chunk))->all();
+        }
+    }
+
+    /**
+     * Get a copy of the query limited to rows whose column holds one of the parent keys
+     *
+     * @param string $column
+     * @param array $keys
+     * @return static
+     */
+    private function scopedToParents(string $column, array $keys): static
+    {
+        $query = clone $this;
+        $query->relationScope = [
+            $this->quoteIdentifier($column) . ' IN (' . implode(', ', array_fill(0, count($keys), '?')) . ')',
+            $keys,
+        ];
+
+        return $query;
+    }
+
+    /**
+     * Execute the query, applying its limit and offset to each parent rather than to all of them
+     *
+     * @param string $column
+     * @param int $parents
+     * @return Collection
+     */
+    private function getPerParent(string $column, int $parents): Collection
+    {
+        $limit = $this->limit !== null && $this->limit >= 0 ? $this->limit : null;
+        $offset = $this->offset ?? 0;
+
+        if ($parents === 1 || $this->groupBy !== [] || ($limit === null && $offset === 0)) {
+            return $this->get();
+        }
+
+        $query = clone $this;
+
+        if ($query->fields === ['*'] && $query->joins !== []) {
+            $query->fields = ["{$this->tableReference()}.*"];
+        }
+
+        $query->lock = null;
+
+        $encrypted = $this->attributesToEncrypt();
+        $models = [];
+
+        foreach ($query->perParentStatements($column, $limit, $offset) as [$sql, $bindings]) {
+            $stmt = $this->pdo->prepare($sql);
+            $this->bindValuesInOrder($stmt, $bindings);
+            $stmt->execute();
+
+            while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+                unset($row['doppar_row']);
+                $models[] = $this->hydrate($row, $encrypted);
+            }
+        }
+
+        $collection = new Collection($this->modelClass, $models);
+
+        if (!empty($this->eagerLoad)) {
+            $this->eagerLoadRelations($collection);
+        }
+
+        return $collection;
+    }
+
+    /**
+     * Get the statements that read a limited number of rows for each parent key
+     *
+     * @param string $column
+     * @param int|null $limit
+     * @param int $offset
+     * @return \Generator<int, array{0: string, 1: array}>
+     */
+    private function perParentStatements(string $column, ?int $limit, int $offset): \Generator
+    {
+        if (!$this->supportsWindowFunctions()) {
+            foreach (array_chunk($this->relationScope[1], self::PARENT_KEYS_PER_UNION) as $keys) {
+                $queries = array_map(fn($key) => $this->scopedToParents($column, [$key]), $keys);
+
+                yield [
+                    implode(' UNION ALL ', array_map(fn(self $query) => "({$query->toSql()})", $queries)),
+                    array_merge(...array_map(fn(self $query) => $query->getSelectBindings(), $queries)),
+                ];
+            }
+
+            return;
+        }
+
+        $query = clone $this;
+        $query->fields[] = $this->interpolateRawBindings(
+            "ROW_NUMBER() OVER (PARTITION BY {$this->quoteIdentifier($column)}{$this->compileOrderBy()}) as doppar_row",
+            $this->getOrderBindings()
+        );
+        $query->orderBy = [];
+        $query->limit = null;
+        $query->offset = null;
+
+        yield [
+            "SELECT * FROM ({$query->toSql()}) AS doppar_ranked WHERE doppar_row > {$offset}"
+                . ($limit === null ? '' : ' AND doppar_row <= ' . ($offset + $limit))
+                . ' ORDER BY doppar_row',
+            $query->getSelectBindings(),
+        ];
+    }
+
+    /**
+     * Check if the database server has window functions, which MySQL 5.7 and MariaDB 10.1 lack
+     *
+     * @return bool
+     */
+    private function supportsWindowFunctions(): bool
+    {
+        if ($this->getDriver() !== 'mysql') {
+            return true;
+        }
+
+        $version = (string) $this->pdo->getAttribute(PDO::ATTR_SERVER_VERSION);
+
+        return preg_match('/([\d.]+)-MariaDB/i', $version, $mariaDb) === 1
+            ? version_compare($mariaDb[1], '10.2', '>=')
+            : version_compare($version, '8.0', '>=');
     }
 
     /**
@@ -1520,112 +1714,53 @@ class Builder extends BaseBuilder
             return;
         }
 
-        $models = $collection->all();
-        $firstModel = $models[0] ?? null;
+        foreach ($this->relationQueries($collection->all(), $relation) as [$query, $models]) {
+            $this->constrainRelated($query, $constraint);
 
-        if (!$firstModel || !method_exists($firstModel, $relation)) {
-            return;
-        }
+            $owner = $models[0];
+            $manyToMany = $owner->getLastRelationType() === 'bindToMany';
+            $localKey = $manyToMany ? $owner->getKeyName() : $owner->getLastLocalKey();
+            $column = $query->tableReference() . '.' . $owner->getLastForeignKey();
 
-        // Initialize the relationship to get metadata
-        $firstModel->$relation();
-        $relationType = $firstModel->getLastRelationType();
-        $relatedModel = $firstModel->getLastRelatedModel();
-        $foreignKey = $firstModel->getLastForeignKey();
-        $localKey = $relationType === "bindToMany"
-            ? $firstModel->getKeyName()
-            : $firstModel->getLastLocalKey();
+            if ($manyToMany) {
+                $this->joinPivot($query, $owner);
+                $column = $owner->getLastPivotTable() . '.' . $owner->getLastForeignKey();
+            }
 
-        // Collect all local keys
-        $localKeys = array_map(fn($model) => $model->{$localKey}, $models);
+            $counts = $query->countForParents($column, $this->parentKeys($models, $localKey));
 
-        if ($relationType === 'bindToMany') {
-            // Handle many-to-many count
-            $this->loadManyToManyCount($collection, $relation, $constraint, $localKeys);
-            return;
-        }
-
-        // Handle one-to-many or one-to-one count
-        $relatedModelInstance = app($relatedModel);
-        $query = $relatedModelInstance->query()
-            ->select([$foreignKey, 'COUNT(*) as aggregate'])
-            ->whereIn($foreignKey, $localKeys)
-            ->groupBy($foreignKey);
-
-        if (is_callable($constraint)) {
-            $constraint($query);
-        }
-
-        $results = $query->get();
-        $counts = [];
-
-        foreach ($results as $result) {
-            $counts[$result->{$foreignKey}] = (int) $result->aggregate;
-        }
-
-        // Set the count on each model
-        $countAttribute = $relation . '_count';
-        foreach ($models as $model) {
-            $key = $model->{$localKey};
-            $model->{$countAttribute} = $key === null ? 0 : ($counts[$key] ?? 0);
+            foreach ($models as $model) {
+                $model->{$relation . '_count'} = $counts[$this->relationKey($model->{$localKey})] ?? 0;
+            }
         }
     }
 
     /**
-     * Load many-to-many relationship count
+     * Count the rows of each parent key
      *
-     * @param Collection $collection
-     * @param string $relation
-     * @param callable|null $constraint
-     * @param array $localKeys
-     * @return void
+     * @param string $column
+     * @param array $keys
+     * @return array<string, int>
      */
-    protected function loadManyToManyCount(Collection $collection, string $relation, ?callable $constraint, array $localKeys): void
+    private function countForParents(string $column, array $keys): array
     {
-        $models = $collection->all();
-        $firstModel = $models[0] ?? null;
-
-        if (!$firstModel) {
-            return;
-        }
-
-        $firstModel->$relation();
-        $relatedModel = $firstModel->getLastRelatedModel();
-        $foreignKey = $firstModel->getLastForeignKey();
-        $relatedKey = $firstModel->getLastRelatedKey();
-        $pivotTable = $firstModel->getLastPivotTable();
-
-        $relatedModelInstance = new $relatedModel();
-        $relatedTable = $relatedModelInstance->getTable();
-
-        $query = $relatedModelInstance->query()
-            ->select(["{$pivotTable}.{$foreignKey}", 'COUNT(*) as aggregate'])
-            ->join(
-                $pivotTable,
-                "{$pivotTable}.{$relatedKey}",
-                '=',
-                "{$relatedTable}.{$relatedModelInstance->getKeyName()}"
-            )
-            ->whereIn("{$pivotTable}.{$foreignKey}", $localKeys)
-            ->groupBy("{$pivotTable}.{$foreignKey}");
-
-        if (is_callable($constraint)) {
-            $constraint($query);
-        }
-
-        $results = $query->get();
         $counts = [];
 
-        foreach ($results as $result) {
-            $counts[$result->{$foreignKey}] = (int) $result->aggregate;
+        foreach (array_chunk($keys, self::PARENT_KEYS_PER_QUERY) as $chunk) {
+            $query = $this->scopedToParents($column, $chunk)->withoutGrouping();
+            $query->fields = ["{$column} as doppar_parent", 'COUNT(*) as aggregate'];
+            $query->groupBy = [$column];
+            $query->orderBy = [];
+            $query->limit = null;
+            $query->offset = null;
+            $query->lock = null;
+
+            foreach ($query->fetchRows() as $row) {
+                $counts[$this->relationKey($row['doppar_parent'])] = (int) $row['aggregate'];
+            }
         }
 
-        // Set the count on each model
-        $countAttribute = $relation . '_count';
-        foreach ($models as $model) {
-            $key = $model->getKey();
-            $model->{$countAttribute} = $counts[$key] ?? 0;
-        }
+        return $counts;
     }
 
     /**
@@ -1661,58 +1796,6 @@ class Builder extends BaseBuilder
         }
 
         return $model;
-    }
-
-    /**
-     * Load one-to-one relationships
-     *
-     * @param array $models
-     * @param string $relation
-     * @param string $relatedModel
-     * @param string $foreignKey
-     * @param string $localKey
-     * @return void
-     */
-    protected function loadOneToOne(array $models, string $relation, string $relatedModel, string $foreignKey, string $localKey): void
-    {
-        $localKeys = array_map(fn($model) => $model->$localKey, $models);
-        $relatedModels = $relatedModel::query()
-            ->whereIn($foreignKey, $localKeys)
-            ->get()
-            ->keyBy($foreignKey);
-
-        foreach ($models as $model) {
-            $key = $model->$localKey;
-            if (isset($relatedModels[$key])) {
-                $model->setRelation($relation, $relatedModels[$key]);
-            }
-        }
-    }
-
-    /**
-     * Load one-to-many relationships
-     *
-     * @param array $models
-     * @param string $relation
-     * @param string $relatedModel
-     * @param string $foreignKey
-     * @param string $localKey
-     * @return void
-     */
-    protected function loadOneToMany(array $models, string $relation, string $relatedModel, string $foreignKey, string $localKey): void
-    {
-        $localKeys = array_map(fn($model) => $model->$localKey, $models);
-        $relatedModels = $relatedModel::query()
-            ->whereIn($foreignKey, $localKeys)
-            ->get()
-            ->getItemsGroupedBy($foreignKey);
-
-        foreach ($models as $model) {
-            $key = $model->$localKey;
-            if (isset($relatedModels[$key])) {
-                $model->setRelation($relation, new Collection($relatedModel, $relatedModels[$key]));
-            }
-        }
     }
 
     /**
@@ -1837,38 +1920,6 @@ class Builder extends BaseBuilder
     }
 
     /**
-     * Bind values from nested queries
-     *
-     * @param PDOStatement $stmt
-     * @param self $nestedQuery
-     * @param int $index
-     * @return void
-     */
-    protected function bindNestedValues(PDOStatement $stmt, self $nestedQuery, int &$index): void
-    {
-        foreach ($nestedQuery->conditions as $nestedCondition) {
-            if (isset($nestedCondition['type']) && $nestedCondition['type'] === 'NESTED') {
-                $this->bindNestedValues($stmt, $nestedCondition['query'], $index);
-                continue;
-            }
-
-            // Bind regular nested conditions
-            if (!isset($nestedCondition['type'])) {
-                if (in_array($nestedCondition[2], ['BETWEEN', 'NOT BETWEEN'])) {
-                    $stmt->bindValue($index++, $nestedCondition[3], $this->getPdoParamType($nestedCondition[3]));
-                    $stmt->bindValue($index++, $nestedCondition[4], $this->getPdoParamType($nestedCondition[4]));
-                } elseif (in_array($nestedCondition[2], ['IN', 'NOT IN'])) {
-                    foreach ($nestedCondition[3] as $value) {
-                        $stmt->bindValue($index++, $value, $this->getPdoParamType($value));
-                    }
-                } elseif (!in_array($nestedCondition[2], ['IS NULL', 'IS NOT NULL'])) {
-                    $stmt->bindValue($index++, $nestedCondition[3], $this->getPdoParamType($nestedCondition[3]));
-                }
-            }
-        }
-    }
-
-    /**
      * Get the key of the row that was just inserted
      *
      * @param array $attributes
@@ -1877,6 +1928,24 @@ class Builder extends BaseBuilder
     protected function insertedId(array $attributes): mixed
     {
         return $attributes[$this->getModel()->getKeyName()] ?? parent::insertedId($attributes);
+    }
+
+    /**
+     * Get the column an insert reads back from the database, if any
+     *
+     * @param array $attributes
+     * @return string|null
+     */
+    protected function keyToReturn(array $attributes): ?string
+    {
+        if ($this->getDriver() !== 'pgsql') {
+            return null;
+        }
+
+        $model = $this->getModel();
+        $key = $model->getKeyName();
+
+        return !isset($attributes[$key]) && $model->hasTableColumn($key) ? $key : null;
     }
 
     /**
@@ -1945,7 +2014,7 @@ class Builder extends BaseBuilder
         }
 
         if (app($this->modelClass)->usesTimestamps()) {
-            $attributes['updated_at'] = now();
+            $attributes['updated_at'] ??= now();
         }
 
         return $this->performUpdate($attributes);
@@ -1998,15 +2067,7 @@ class Builder extends BaseBuilder
     {
         try {
             $stmt = $this->pdo->prepare($sql);
-
-            // Bind parameters if provided
-            if (!empty($bindings)) {
-                $index = 1;
-                foreach ($bindings as $value) {
-                    $stmt->bindValue($index++, $value, $this->getPdoParamType($value));
-                }
-            }
-
+            $this->bindValuesInOrder($stmt, $bindings);
             $stmt->execute();
             $results = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
@@ -2084,7 +2145,7 @@ class Builder extends BaseBuilder
      */
     public function search(array $attributes, ?string $searchTerm = null): self
     {
-        if (empty($searchTerm)) {
+        if ($searchTerm === null || $searchTerm === '') {
             return $this;
         }
 
@@ -2339,8 +2400,12 @@ class Builder extends BaseBuilder
         $divisor = $divisors[$unit] ?? 86400;
 
         foreach ($results as $item) {
-            $timestamp = strtotime($item->$timestampColumn);
-            $item->age = ($now - $timestamp) / $divisor;
+            $timestamp = $item->$timestampColumn;
+            $timestamp = $timestamp instanceof \DateTimeInterface
+                ? $timestamp->getTimestamp()
+                : strtotime((string) $timestamp);
+
+            $item->age = $timestamp === false ? null : ($now - $timestamp) / $divisor;
             $item->age_unit = $unit;
         }
 

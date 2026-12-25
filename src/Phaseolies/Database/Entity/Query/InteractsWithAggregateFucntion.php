@@ -20,6 +20,8 @@ trait InteractsWithAggregateFucntion
             $query->offset = null;
         }
 
+        $query->lockBeforeAggregate();
+
         $result = $query->select(["{$expression} as aggregate"])->first();
 
         return $result->aggregate ?? null;

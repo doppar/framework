@@ -50,10 +50,22 @@ trait Debuggable
         $sql = $this->toSql();
 
         if ($withBindings) {
-            $bindings = $this->getBindings();
-            foreach ($bindings as $binding) {
-                $sql = preg_replace('/\?/', is_numeric($binding) ? $binding : "'{$binding}'", $sql, 1);
-            }
+            $bindings = array_map($this->normalizeBinding(...), array_values($this->getBindings()));
+
+            $sql = preg_replace_callback('/\?/', function (array $match) use (&$bindings) {
+                if ($bindings === []) {
+                    return $match[0];
+                }
+
+                $binding = array_shift($bindings);
+
+                return match (true) {
+                    $binding === null => 'NULL',
+                    is_bool($binding) => $binding ? 'TRUE' : 'FALSE',
+                    is_numeric($binding) => (string) $binding,
+                    default => "'" . str_replace("'", "''", (string) $binding) . "'",
+                };
+            }, $sql);
         }
 
         dump($sql);

@@ -119,7 +119,7 @@ class QueryInjectionGuardTest extends TestCase
 
         [$expr, $bindings] = $this->builder()->jsonContains('meta', '$.a.b.c', 3);
 
-        $this->assertSame('(meta::jsonb -> CAST(? AS text) -> CAST(? AS text) -> CAST(? AS text))::text = ?', $expr);
+        $this->assertSame('(meta::jsonb -> CAST(? AS text) -> CAST(? AS text) -> CAST(? AS text)) @> CAST(? AS jsonb)', $expr);
         $this->assertSame(['a', 'b', 'c', '3'], $bindings);
     }
 

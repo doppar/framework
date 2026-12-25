@@ -91,12 +91,7 @@ abstract class BaseBuilder
             ? $fields[0]
             : $fields;
 
-        $this->fields = array_map(function ($field) {
-            if (is_string($field) && strpos($field, '(') !== false) {
-                return $field;
-            }
-            return $field;
-        }, $fields);
+        $this->fields = $fields;
 
         return $this;
     }
@@ -122,17 +117,30 @@ abstract class BaseBuilder
             $operator = '=';
         }
 
-        if ($value === null) {
-            if ($operator === '=') {
-                return $this->whereNull($field);
-            } elseif ($operator === '!=') {
-                return $this->whereNotNull($field);
-            }
+        if ($value === null && ($not = $this->nullComparison($operator)) !== null) {
+            return $this->whereNull($field, 'AND', $not);
         }
 
         $this->conditions[] = ['AND', $field, $operator, $value];
 
         return $this;
+    }
+
+    /**
+     * Whether comparing with null means "is not null" (true) or "is null" (false)
+     *
+     * @param mixed $operator
+     * @return bool|null
+     */
+    protected function nullComparison(mixed $operator): ?bool
+    {
+        $operator = is_string($operator) ? strtoupper(preg_replace('/\s+/', ' ', trim($operator)) ?? '') : null;
+
+        return match ($operator) {
+            '=', 'IS' => false,
+            '!=', '<>', 'IS NOT' => true,
+            default => null,
+        };
     }
 
     /**
@@ -156,12 +164,8 @@ abstract class BaseBuilder
             $operator = '=';
         }
 
-        if ($value === null) {
-            if ($operator === '=') {
-                return $this->whereNull($field, 'OR');
-            } elseif ($operator === '!=') {
-                return $this->whereNull($field, 'OR', true);
-            }
+        if ($value === null && ($not = $this->nullComparison($operator)) !== null) {
+            return $this->whereNull($field, 'OR', $not);
         }
 
         $this->conditions[] = ['OR', $field, $operator, $value];
@@ -199,6 +203,59 @@ abstract class BaseBuilder
                 'boolean' => $boolean
             ];
         }
+
+        return $this;
+    }
+
+    /**
+     * Group the conditions set so far, so that the next one applies to all of them
+     *
+     * @return static
+     */
+    protected function groupConditions(): static
+    {
+        $grouping = [];
+        $conditions = [];
+        $hasOr = false;
+
+        foreach ($this->conditions as $condition) {
+            if (($condition['type'] ?? null) === 'RAW_GROUP_BY') {
+                $grouping[] = $condition;
+                continue;
+            }
+
+            $hasOr = $hasOr
+                || strtoupper($condition['boolean'] ?? $condition[0] ?? 'AND') === 'OR'
+                || preg_match('/\bor\b/i', $condition['sql'] ?? '') === 1;
+
+            $conditions[] = $condition;
+        }
+
+        if ($hasOr) {
+            $nested = $this->newNestedQuery();
+            $nested->conditions = $conditions;
+
+            $this->conditions = [
+                ...$grouping,
+                ['type' => 'NESTED', 'query' => $nested, 'boolean' => 'AND'],
+            ];
+        }
+
+        return $this;
+    }
+
+    /**
+     * Remove the grouping from the query, along with its bindings
+     *
+     * @return static
+     */
+    protected function withoutGrouping(): static
+    {
+        $this->groupBy = [];
+        $this->conditions = array_values(array_filter(
+            $this->conditions,
+            fn($condition) => ($condition['type'] ?? null) !== 'RAW_GROUP_BY'
+        ));
 
         return $this;
     }
@@ -273,41 +330,14 @@ abstract class BaseBuilder
         $sql = 'SELECT ';
 
         if (!empty($this->groupBy)) {
-            $fields = $this->fields;
-            $groupedFields = $this->groupBy;
-            $nonGroupedFields = array_diff($fields, $groupedFields);
-
-            if (in_array('*', $fields)) {
-                $fields = $this->getTableColumns();
-                $nonGroupedFields = array_diff($fields, $groupedFields);
-            }
-
-            if (!empty($nonGroupedFields)) {
-                $processedFields = [];
-                foreach ($fields as $field) {
-                    if (in_array($field, $groupedFields)) {
-                        $processedFields[] = $this->wrapColumn($field);
-                    } elseif (strpos($field, '(') !== false) {
-                        $processedFields[] = $this->wrapColumn($field);
-                    } else {
-                        $wrapped = $this->wrapColumn($field);
-                        $processedFields[] = "MAX($wrapped) AS $wrapped";
-                    }
-                }
-                $sql .= implode(', ', $processedFields);
-            } else {
-                $sql .= implode(', ', $this->wrapColumns($fields));
-            }
+            $sql .= implode(', ', $this->compileGroupedFields());
         } else {
             $sql .= implode(', ', $this->wrapColumns($this->fields));
         }
 
         $sql .= ' FROM ' . $this->wrapTable($this->table);
 
-        foreach ($this->joins as $join) {
-            $sql .= ' ' . strtoupper($join['type']) . ' JOIN ' . $this->wrapTable($join['table']) .
-                ' ON ' . $this->wrapColumn($join['first']) . ' ' . $join['operator'] . ' ' . $this->wrapColumn($join['second']);
-        }
+        $sql .= $this->compileJoins();
 
         [$whereSql, $bindings] = $this->buildWhereClause();
         if ($whereSql) {
@@ -319,18 +349,17 @@ abstract class BaseBuilder
         }
 
         if (!empty($this->orderBy)) {
-            $orderByStrings = array_map(function ($o) {
-                if (isset($o['type']) && $o['type'] === 'RAW_ORDER_BY') {
-                    return $o['expression'];
-                }
-                return $this->wrapColumn($o[0]) . ' ' . $o[1];
-            }, $this->orderBy);
-
-            $sql .= ' ORDER BY ' . implode(', ', $orderByStrings);
+            $sql .= $this->compileOrderBy();
         }
 
         if ($this->limit !== null) {
             $sql .= ' LIMIT ' . $this->limit;
+        } elseif ($this->offset !== null) {
+            $sql .= match ($this->getDriver()) {
+                'pgsql' => '',
+                'sqlite' => ' LIMIT -1',
+                default => ' LIMIT 18446744073709551615',
+            };
         }
 
         if ($this->offset !== null) {
@@ -341,14 +370,186 @@ abstract class BaseBuilder
     }
 
     /**
+     * Compile the JOIN clauses
+     *
+     * @return string
+     */
+    protected function compileJoins(): string
+    {
+        $sql = '';
+
+        foreach ($this->joins as $join) {
+            $sql .= ' ' . strtoupper($join['type']) . ' JOIN ' . $this->wrapTable($join['table']) .
+                ' ON ' . $this->wrapColumn($join['first']) . ' ' . $join['operator'] . ' ' . $this->wrapColumn($join['second']);
+        }
+
+        return $sql;
+    }
+
+    /**
+     * Compile the ORDER BY clause
+     *
+     * @return string
+     */
+    protected function compileOrderBy(): string
+    {
+        if (empty($this->orderBy)) {
+            return '';
+        }
+
+        return ' ORDER BY ' . implode(', ', array_map(
+            fn($order) => ($order['type'] ?? null) === 'RAW_ORDER_BY'
+                ? $order['expression']
+                : $this->wrapColumn($order[0]) . ' ' . $order[1],
+            $this->orderBy
+        ));
+    }
+
+    /**
+     * Compile the selected fields of a grouped query
+     *
+     * @return array<int, string>
+     */
+    private function compileGroupedFields(): array
+    {
+        $compiled = [];
+        $types = [];
+
+        foreach ($this->expandWildcards() as $field) {
+            [$expression, $alias] = $this->splitAlias($field);
+
+            if (
+                str_contains($field, '(')
+                || $this->isGroupedBy($expression)
+                || ($alias !== null && in_array($alias, $this->groupBy, true))
+            ) {
+                $compiled[] = $this->wrapColumn($field);
+                continue;
+            }
+
+            $segments = explode('.', $expression);
+            $column = array_pop($segments);
+            $wrapped = $this->wrapColumn($expression);
+            $type = null;
+
+            if ($this->getDriver() === 'pgsql') {
+                $table = $this->tableNamed(implode('.', $segments));
+                $types[$table] ??= $this->columnTypesWithoutMax($table);
+                $type = $types[$table][$column] ?? null;
+            }
+
+            $value = match ($type) {
+                null => "MAX({$wrapped})",
+                'boolean' => "BOOL_OR({$wrapped})",
+                default => "(ARRAY_AGG({$wrapped}))[1]",
+            };
+
+            $compiled[] = $value . ' AS ' . $this->wrapColumn($alias ?? $column);
+        }
+
+        return $compiled;
+    }
+
+    /**
+     * Get the selected fields with every "*" replaced by the columns it stands for
+     *
+     * @return array<int, string>
+     */
+    private function expandWildcards(): array
+    {
+        $fields = [];
+
+        foreach ($this->fields as $field) {
+            $field = (string) $field;
+
+            if ($field === '*') {
+                $prefix = $this->joins === [] ? '' : $this->tableReference() . '.';
+                $table = $this->table;
+            } elseif (preg_match('/^(\w+(?:\.\w+)?)\.\*$/', $field, $matches)) {
+                $prefix = $matches[1] . '.';
+                $table = $this->tableNamed($matches[1]);
+            } else {
+                $fields[] = $field;
+                continue;
+            }
+
+            foreach ($this->getTableColumns($table) as $column) {
+                $fields[] = $prefix . $column;
+            }
+        }
+
+        return $fields;
+    }
+
+    /**
+     * Get the table that a name in this query refers to
+     *
+     * @param string $reference
+     * @return string
+     */
+    private function tableNamed(string $reference): string
+    {
+        foreach ($this->joins as $join) {
+            if ($this->referenceOf($join['table']) === $reference) {
+                return $join['table'];
+            }
+        }
+
+        return $this->table;
+    }
+
+    /**
+     * Split a selected field into its expression and alias
+     *
+     * @param string $field
+     * @return array{0: string, 1: string|null}
+     */
+    private function splitAlias(string $field): array
+    {
+        return preg_match('/^(.+?)\s+as\s+[`"]?(\w+)[`"]?$/is', trim($field), $matches)
+            ? [$matches[1], $matches[2]]
+            : [$field, null];
+    }
+
+    /**
+     * Whether the query is grouped by a column, however it is qualified
+     *
+     * @param string $column
+     * @return bool
+     */
+    private function isGroupedBy(string $column): bool
+    {
+        $prefix = $this->tableReference() . '.';
+        $plain = fn(string $name) => str_starts_with($name, $prefix) ? substr($name, strlen($prefix)) : $name;
+
+        return in_array($plain($column), array_map($plain, $this->groupBy), true);
+    }
+
+    /**
+     * Get the PostgreSQL columns of a table whose type has no MAX(), with their type
+     *
+     * @param string $table
+     * @return array<string, string>
+     */
+    private function columnTypesWithoutMax(string $table): array
+    {
+        $literal = str_replace("'", "''", $this->wrapTable($this->baseTable($table)));
+
+        return $this->pdo->query(
+            "SELECT attname, atttypid::regtype::text FROM pg_attribute WHERE attrelid = to_regclass('{$literal}')"
+            . " AND attnum > 0 AND NOT attisdropped AND atttypid IN ('boolean'::regtype, 'uuid'::regtype,"
+            . " 'json'::regtype, 'jsonb'::regtype, 'bytea'::regtype)"
+        )->fetchAll(PDO::FETCH_KEY_PAIR);
+    }
+
+    /**
      * Get the list of columns for the table.
      *
      * @return array
      */
     protected function getTableColumns(?string $table = null): array
     {
-        $tableName = $table ?? $this->table;
-        $sql = $this->getTableColumnsSql($tableName);
+        $sql = $this->getTableColumnsSql($this->baseTable($table ?? $this->table));
 
         $stmt = $this->pdo->query($sql);
         $result = $stmt->fetchAll(\PDO::FETCH_ASSOC);
@@ -439,7 +640,7 @@ abstract class BaseBuilder
                 $index = 1;
                 foreach ($chunk as $row) {
                     foreach ($columns as $column) {
-                        $stmt->bindValue($index++, $row[$column], $this->getPdoParamType($row[$column]));
+                        $this->bindValueAt($stmt, $index++, $row[$column]);
                     }
                 }
                 $stmt->execute();
@@ -627,6 +828,7 @@ abstract class BaseBuilder
         $query->orderBy = [];
         $query->limit = null;
         $query->offset = null;
+        $query->lockBeforeAggregate();
 
         if (empty($query->groupBy)) {
             $column = $column === '*' ? '*' : $this->quoteIdentifier($column);
@@ -635,7 +837,7 @@ abstract class BaseBuilder
             return (int) ($result->aggregate ?? 0);
         }
 
-        $query->fields = ['COUNT(*)'];
+        $query->fields = $query->fieldsBehindGroupedAliases() ?: ['COUNT(*)'];
 
         try {
             $stmt = $query->pdo->prepare("SELECT COUNT(*) as aggregate FROM ({$query->toSql()}) as count_subquery");
@@ -647,6 +849,46 @@ abstract class BaseBuilder
         } catch (PDOException $e) {
             throw new PDOException("Database error: " . $e->getMessage());
         }
+    }
+
+    /**
+     * Get the selected fields whose alias the query is grouped by
+     *
+     * @return array<int, string>
+     */
+    private function fieldsBehindGroupedAliases(): array
+    {
+        preg_match_all('/\w+/', implode(' ', $this->groupBy), $words);
+
+        $names = array_diff($words[0], ['']);
+
+        return $names === [] ? [] : array_values(array_filter(
+            $this->fields,
+            fn($field) => preg_match('/\bas\s+[`"]?(?:' . implode('|', $names) . ')\b/i', (string) $field) === 1
+        ));
+    }
+
+    /**
+     * Lock the matched rows first, since PostgreSQL cannot lock and aggregate in one query
+     *
+     * @return void
+     * @throws PDOException
+     */
+    protected function lockBeforeAggregate(): void
+    {
+        if ($this->lock === null || $this->getDriver() !== 'pgsql') {
+            return;
+        }
+
+        $rows = (clone $this)->withoutGrouping();
+        $rows->fields = ['1'];
+        $rows->orderBy = [];
+
+        $stmt = $this->pdo->prepare("SELECT COUNT(*) FROM ({$rows->toSql()}) AS locked_rows");
+        $rows->bindValues($stmt);
+        $stmt->execute();
+
+        $this->lock = null;
     }
 
     /**
@@ -822,50 +1064,105 @@ abstract class BaseBuilder
         $values = implode(', ', array_fill(0, count($attributes), '?'));
 
         $sql = "INSERT INTO {$this->wrapTable($this->table)} ($columns) VALUES ($values)";
+        $returning = $this->keyToReturn($attributes);
+
+        if ($returning !== null) {
+            $sql .= " RETURNING {$this->wrapColumn($returning)}";
+        }
 
         try {
             $stmt = $this->pdo->prepare($sql);
             $this->bindValuesForInsertOrUpdate($stmt, $attributes);
             $stmt->execute();
 
-            return $this->insertedId($attributes);
+            return $returning === null
+                ? $this->insertedId($attributes)
+                : $this->normalizeInsertedId($stmt->fetchColumn());
         } catch (PDOException $e) {
             throw new PDOException("Database error: " . $e->getMessage());
         }
     }
 
     /**
-     * Get the id that the last insert generated, or false without one.
+     * Get the column an insert reads back from the database, if any
      *
-     * PostgreSQL raises an error when no sequence was used, and an error
-     * aborts the open transaction, so the lookup runs behind a savepoint.
+     * @param array $attributes
+     * @return string|null
+     */
+    protected function keyToReturn(array $attributes): ?string
+    {
+        return null;
+    }
+
+    /**
+     * Get the id that the last insert generated, or false without one
      *
      * @param array $attributes
      * @return mixed
      */
     protected function insertedId(array $attributes): mixed
     {
-        $guarded = $this->getDriver() === 'pgsql' && $this->pdo->inTransaction();
-
-        if ($guarded) {
-            $this->pdo->exec('SAVEPOINT doppar_inserted_id');
+        if ($this->getDriver() === 'pgsql') {
+            return $this->currentSequenceValue($attributes);
         }
 
         try {
-            $id = $this->pdo->lastInsertId();
+            return $this->normalizeInsertedId($this->pdo->lastInsertId());
         } catch (PDOException) {
-            if ($guarded) {
-                $this->pdo->exec('ROLLBACK TO SAVEPOINT doppar_inserted_id');
-            }
+            return false;
+        }
+    }
 
-            $id = false;
+    /**
+     * Get the value that the table's own sequence gave to the row just inserted.
+     *
+     * @param array $attributes
+     * @return mixed
+     */
+    private function currentSequenceValue(array $attributes): mixed
+    {
+        $table = $this->wrapTable($this->baseTable($this->table));
+        $given = implode(', ', array_fill(0, count($attributes), '?'));
+
+        $stmt = $this->pdo->prepare(
+            "SELECT currval(sequence) FROM (
+                SELECT COALESCE(
+                    pg_get_serial_sequence(?, a.attname)::regclass,
+                    (
+                        SELECT c.oid::regclass
+                        FROM pg_attrdef ad
+                        JOIN pg_depend d ON d.classid = 'pg_attrdef'::regclass AND d.objid = ad.oid
+                            AND d.refclassid = 'pg_class'::regclass
+                        JOIN pg_class c ON c.oid = d.refobjid AND c.relkind = 'S'
+                        WHERE ad.adrelid = a.attrelid AND ad.adnum = a.attnum
+                        LIMIT 1
+                    )
+                ) AS sequence
+                FROM pg_attribute a
+                WHERE a.attrelid = to_regclass(?) AND a.attnum > 0 AND NOT a.attisdropped
+                    AND a.attname NOT IN ({$given})
+                ORDER BY a.attnum
+            ) AS sequences WHERE sequence IS NOT NULL LIMIT 1"
+        );
+
+        $stmt->execute([$table, $table, ...array_map('strtolower', array_keys($attributes))]);
+
+        return $this->normalizeInsertedId($stmt->fetchColumn() ?: ($attributes['id'] ?? false));
+    }
+
+    /**
+     * Return a generated id as an integer when it is one, or false when there is none
+     *
+     * @param mixed $id
+     * @return mixed
+     */
+    protected function normalizeInsertedId(mixed $id): mixed
+    {
+        if (!$id) {
+            return false;
         }
 
-        if ($guarded) {
-            $this->pdo->exec('RELEASE SAVEPOINT doppar_inserted_id');
-        }
-
-        return $id ? (int) $id : false;
+        return is_string($id) && ctype_digit($id) ? (int) $id : $id;
     }
 
     /**
@@ -911,6 +1208,10 @@ abstract class BaseBuilder
             }
         }
 
+        if ($this->getDriver() === 'pgsql') {
+            $values = $this->mergeRepeatedRecords($values, $uniqueBy, $updateColumns);
+        }
+
         $quoteChar = $this->getDriver() === 'mysql' ? '`' : '"';
         $columnsStr = implode(', ', array_map(fn($col) => "{$quoteChar}{$col}{$quoteChar}", $columns));
 
@@ -944,14 +1245,22 @@ abstract class BaseBuilder
             ignoreErrors: $ignoreErrors
         );
 
+        $guarded = $ignoreErrors && $this->getDriver() === 'pgsql' && $this->pdo->inTransaction();
+
+        if ($guarded) {
+            $this->pdo->exec('SAVEPOINT doppar_upsert');
+        }
+
         try {
             $stmt = $this->pdo->prepare($sql);
 
-            foreach ($bindings as $index => $value) {
-                $stmt->bindValue($index + 1, $value, $this->getPdoParamType($value));
-            }
+            $this->bindValuesInOrder($stmt, $bindings);
 
             $stmt->execute();
+
+            if ($guarded) {
+                $this->pdo->exec('RELEASE SAVEPOINT doppar_upsert');
+            }
 
             $rowCount = $stmt->rowCount();
 
@@ -961,9 +1270,14 @@ abstract class BaseBuilder
 
             return $rowCount;
         } catch (PDOException $e) {
+            if ($guarded) {
+                $this->pdo->exec('ROLLBACK TO SAVEPOINT doppar_upsert');
+            }
+
             if ($ignoreErrors) {
                 return 0;
             }
+
             throw new PDOException("Database error during upsert: " . $e->getMessage());
         }
     }
@@ -990,6 +1304,38 @@ abstract class BaseBuilder
         }
 
         return $columns;
+    }
+
+    /**
+     * Merge records with the same unique key, since PostgreSQL cannot upsert a row twice in one query
+     *
+     * @param array $records
+     * @param array $uniqueBy
+     * @param array|null $updateColumns
+     * @return array
+     */
+    private function mergeRepeatedRecords(array $records, array $uniqueBy, ?array $updateColumns): array
+    {
+        $merged = [];
+
+        foreach ($records as $record) {
+            $key = array_map(fn($column) => $this->normalizeBinding($record[$column] ?? null), $uniqueBy);
+
+            if (in_array(null, $key, true)) {
+                $merged[] = $record;
+                continue;
+            }
+
+            $key = 'key:' . implode("\0", $key);
+
+            $merged[$key] = isset($merged[$key])
+                ? array_merge($merged[$key], $updateColumns === null
+                    ? $record
+                    : array_intersect_key($record, array_flip($updateColumns)))
+                : $record;
+        }
+
+        return array_values($merged);
     }
 
     /**
@@ -1030,9 +1376,23 @@ abstract class BaseBuilder
      */
     protected function performUpdate(array $attributes): bool
     {
-        $setClause = implode(', ', array_map(fn($key) => "$key = ?", $this->wrapColumns(array_keys($attributes))));
+        $this->runUpdate($attributes);
 
-        return $this->executeWrite("UPDATE {$this->wrapTable($this->table)} SET $setClause", $attributes);
+        return true;
+    }
+
+    /**
+     * Update the matched rows and get the executed statement
+     *
+     * @param array $attributes
+     * @return PDOStatement
+     * @throws PDOException
+     */
+    protected function runUpdate(array $attributes): PDOStatement
+    {
+        $set = implode(', ', array_map(fn($key) => "$key = ?", $this->wrapColumns(array_keys($attributes))));
+
+        return $this->runWrite($set, array_values($attributes));
     }
 
     /**
@@ -1043,32 +1403,154 @@ abstract class BaseBuilder
      */
     public function delete(): bool
     {
-        return $this->executeWrite("DELETE FROM {$this->wrapTable($this->table)}");
+        $this->runWrite();
+
+        return true;
     }
 
     /**
-     * Run an UPDATE or DELETE against the rows the query matches.
+     * Run an UPDATE, or a DELETE without a SET clause, against the rows the query matches
      *
-     * @param string $sql
+     * @param string|null $set
      * @param array $setBindings
-     * @return bool
+     * @return PDOStatement
      * @throws PDOException
      */
-    protected function executeWrite(string $sql, array $setBindings = []): bool
+    protected function runWrite(?string $set = null, array $setBindings = []): PDOStatement
     {
-        [$whereSql] = $this->buildWhereClause();
-
-        if ($whereSql) {
-            $sql .= ' WHERE ' . $whereSql;
-        }
-
         try {
-            $stmt = $this->pdo->prepare($sql);
-            $this->bindWriteValues($stmt, $setBindings);
+            [$sql, $bindings] = $this->compileWrite($set, $setBindings);
 
-            return $stmt->execute();
+            $stmt = $this->pdo->prepare($sql);
+            $this->bindValuesInOrder($stmt, $bindings);
+            $stmt->execute();
+
+            return $stmt;
         } catch (PDOException $e) {
             throw new PDOException("Database error: " . $e->getMessage());
+        }
+    }
+
+    /**
+     * Compile an UPDATE or DELETE that honours the joins, order, limit and offset of the query
+     *
+     * @param string|null $set
+     * @param array $setBindings
+     * @return array{0: string, 1: array}
+     */
+    private function compileWrite(?string $set, array $setBindings): array
+    {
+        $table = $this->wrapTable($this->table);
+        $sql = $set === null ? "DELETE FROM {$table}" : "UPDATE {$table} SET {$set}";
+        $driver = $this->getDriver();
+        $limited = $this->limit !== null || $this->offset !== null;
+
+        if ($this->joins === [] && (!$limited || ($driver === 'mysql' && $this->offset === null))) {
+            [$where, $bindings] = $this->buildWhereClause();
+
+            if ($where) {
+                $sql .= " WHERE {$where}";
+            }
+
+            if ($limited) {
+                $sql .= $this->compileOrderBy() . " LIMIT {$this->limit}";
+                array_push($bindings, ...$this->getOrderBindings());
+            }
+
+            return [$sql, [...$setBindings, ...$bindings]];
+        }
+
+        $reference = $this->tableReference();
+        $rows = (clone $this)->withoutGrouping();
+        $rows->lock = null;
+
+        if (!$limited) {
+            $rows->orderBy = [];
+        }
+
+        if ($driver === 'sqlite') {
+            $rows->fields = ["{$reference}.rowid"];
+            $sql .= " WHERE {$this->wrapColumn("{$reference}.rowid")} IN ({$rows->toSql()})";
+
+            return [$sql, [...$setBindings, ...$rows->getSelectBindings()]];
+        }
+
+        if ($driver === 'pgsql') {
+            $rows->fields = ["{$reference}.tableoid as doppar_table", "{$reference}.ctid as doppar_row"];
+            $row = $this->wrapColumn("{$reference}.ctid");
+            $sql = "WITH doppar_rows AS ({$rows->toSql()}) {$sql}"
+                . " WHERE {$row} = ANY(ARRAY(SELECT doppar_row FROM doppar_rows))"
+                . " AND ({$this->wrapColumn("{$reference}.tableoid")}, {$row})"
+                . " IN (SELECT doppar_table, doppar_row FROM doppar_rows)";
+
+            return [$sql, [...$rows->getSelectBindings(), ...$setBindings]];
+        }
+
+        $rows->fields = [];
+        $matches = [];
+
+        foreach ($this->primaryKeyColumns() as $index => $column) {
+            $rows->fields[] = "{$reference}.{$column} as doppar_key_{$index}";
+            $matches[] = "{$this->wrapColumn("{$reference}.{$column}")} = doppar_rows.doppar_key_{$index}";
+        }
+
+        $join = "INNER JOIN ({$rows->toSql()}) AS doppar_rows ON " . implode(' AND ', $matches);
+        $sql = $set === null
+            ? "DELETE {$this->wrapTable($reference)} FROM {$table} {$join}"
+            : "UPDATE {$table} {$join} SET {$set}";
+
+        return [$sql, [...$rows->getSelectBindings(), ...$setBindings]];
+    }
+
+    /**
+     * Get the columns of the table's MySQL primary key
+     *
+     * @return array<int, string>
+     * @throws \LogicException
+     */
+    private function primaryKeyColumns(): array
+    {
+        $table = $this->baseTable($this->table);
+        $keys = $this->pdo
+            ->query("SHOW KEYS FROM {$this->quoteIdentifier($table)} WHERE Key_name = 'PRIMARY'")
+            ->fetchAll(PDO::FETCH_ASSOC);
+
+        if ($keys === []) {
+            throw new \LogicException(
+                "Cannot update or delete rows of {$table} with a join or an offset: the table has no primary key."
+            );
+        }
+
+        return array_column($keys, 'Column_name');
+    }
+
+    /**
+     * Run a callback in a transaction, or in the one that is already open
+     *
+     * @param \Closure $callback
+     * @return mixed
+     */
+    protected function atomically(\Closure $callback): mixed
+    {
+        if ($this->pdo->inTransaction()) {
+            return $callback();
+        }
+
+        $this->pdo->beginTransaction();
+
+        try {
+            $result = $callback();
+            $this->pdo->commit();
+
+            return $result;
+        } catch (\Throwable $e) {
+            try {
+                $this->pdo->rollBack();
+            } catch (PDOException) {
+                throw $e;
+            }
+
+            throw $e;
         }
     }
 
@@ -1083,7 +1565,7 @@ abstract class BaseBuilder
     {
         $index = 1;
         foreach ($attributes as $value) {
-            $stmt->bindValue($index++, $value, $this->getPdoParamType($value));
+            $this->bindValueAt($stmt, $index++, $value);
         }
     }
 
@@ -1095,17 +1577,20 @@ abstract class BaseBuilder
      */
     public function distinct(string $column): Collection
     {
+        $prefix = $this->tableReference() . '.';
+
+        if (str_starts_with($column, $prefix)) {
+            $column = substr($column, strlen($prefix));
+        }
+
         if (!in_array($column, $this->getTableColumns())) {
             throw new \InvalidArgumentException("Column {$column} does not exist in table {$this->table}");
         }
 
         $query = clone $this;
         $query->fields = ["DISTINCT {$this->wrapColumn("{$this->tableReference()}.{$column}")}"];
-        $query->groupBy = [];
-        $query->conditions = array_values(array_filter(
-            $query->conditions,
-            fn($condition) => ($condition['type'] ?? null) !== 'RAW_GROUP_BY'
-        ));
+        $query->withoutGrouping();
+        $query->lockBeforeAggregate();
 
         try {
             $stmt = $this->pdo->prepare($query->toSql());
@@ -1161,7 +1646,7 @@ abstract class BaseBuilder
             throw new \InvalidArgumentException('whereBetween requires an array with exactly 2 values');
         }
 
-        [$min, $max] = $values;
+        [$min, $max] = array_values($values);
 
         $this->conditions[] = [
             $boolean,
@@ -1282,40 +1767,14 @@ abstract class BaseBuilder
         }
 
         $column = $this->wrapColumn($column);
-        $sql = "UPDATE {$this->wrapTable($this->table)} SET {$column} = {$column} {$operator} ?";
-        $bindings = [$amount];
+        $set = ["{$column} = {$column} {$operator} ?"];
 
-        if (!empty($extra)) {
-            $extraUpdates = [];
-            foreach ($extra as $key => $value) {
-                $this->assertValidWriteIdentifier($key);
-                $extraUpdates[] = "{$this->wrapColumn($key)} = ?";
-                $bindings[] = $value;
-            }
-            $sql .= ', ' . implode(', ', $extraUpdates);
+        foreach (array_keys($extra) as $key) {
+            $this->assertValidWriteIdentifier($key);
+            $set[] = "{$this->wrapColumn($key)} = ?";
         }
 
-        [$whereSql, $whereBindings] = $this->buildWhereClause();
-        if ($whereSql) {
-            $sql .= ' WHERE ' . $whereSql;
-        }
-
-        try {
-            $stmt = $this->pdo->prepare($sql);
-
-            $index = 1;
-            foreach ($bindings as $value) {
-                $stmt->bindValue($index++, $value, $this->getPdoParamType($value));
-            }
-            foreach ($whereBindings as $value) {
-                $stmt->bindValue($index++, $value, $this->getPdoParamType($value));
-            }
-
-            $stmt->execute();
-            return $stmt->rowCount();
-        } catch (PDOException $e) {
-            throw new PDOException("Database error: " . $e->getMessage());
-        }
+        return $this->runWrite(implode(', ', $set), [$amount, ...array_values($extra)])->rowCount();
     }
 
     /**
@@ -1399,14 +1858,6 @@ abstract class BaseBuilder
         if (count($parameters) === 2) {
             $operator = $parameters[0];
             $value = $parameters[1];
-        }
-
-        if ($value === null) {
-            if ($operator === '=') {
-                return $this->whereNull($column);
-            } elseif ($operator === '!=') {
-                return $this->whereNotNull($column);
-            }
         }
 
         return $this->where($column, $operator, $value);

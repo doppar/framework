@@ -131,7 +131,7 @@ class BindToMany extends Builder
             $info['parentKey']
         );
 
-        if (!in_array($id, $linked)) {
+        if (!in_array((string) $id, array_map(strval(...), $linked), true)) {
             $this->link([$id], $pivotData);
 
             return;
