@@ -581,4 +581,12 @@ abstract class TemporalBranchTest extends ModelQueryDriverTestCase
         $this->assertArrayNotHasKey('comments_sum_votes', $snapshot);
         $this->assertSame(5.0, $record->comments_sum_votes);
     }
+
+    public function testATemporalQueryCannotBeASubquery(): void
+    {
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('cannot be used as a subquery');
+
+        MockTemporalRecord::query()->whereIn('id', MockTemporalRecord::at('2026-01-01 00:00:00')->select('id'));
+    }
 }

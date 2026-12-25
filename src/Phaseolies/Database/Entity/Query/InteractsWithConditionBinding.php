@@ -35,16 +35,20 @@ trait InteractsWithConditionBinding
      *
      * @param string $boolean
      * @param string $field
-     * @param array $values
+     * @param array|BaseBuilder $values
      * @param string $operator
      * @return static
      */
-    protected function addInCondition(string $boolean, string $field, array $values, string $operator): self
+    protected function addInCondition(string $boolean, string $field, array|BaseBuilder $values, string $operator): self
     {
         $this->assertValidIdentifier($field);
 
         if (strpos($field, '.') === false) {
             $field = "{$this->tableReference()}.{$field}";
+        }
+
+        if ($values instanceof BaseBuilder) {
+            return $this->addInSubqueryCondition($boolean, $field, $values, $operator);
         }
 
         $values = array_values($values);
@@ -85,9 +89,16 @@ trait InteractsWithConditionBinding
 
                     case 'EXISTS':
                     case 'NOT EXISTS':
-                        $sqlParts[] = "{$condition['type']} ({$condition['subquery']})";
-                        $bindings = array_merge($bindings, $condition['bindings'] ?? []);
+                    case 'IN SUBQUERY':
+                        [$subquerySql, $subqueryBindings] = $this->buildSubqueryCondition($condition);
+                        $sqlParts[] = $subquerySql;
+                        $bindings = array_merge($bindings, $subqueryBindings);
                         break;
+
+                    case 'COLUMN':
+                        $sqlParts[] = "{$this->wrapColumn($condition['first'])} {$condition['operator']} {$this->wrapColumn($condition['second'])}";
+                        break;
+
                     case 'RAW_GROUP_BY':
                         break;
                 }

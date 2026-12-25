@@ -239,6 +239,17 @@ class TemporalBuilder extends Builder
     }
 
     /**
+     * Refuse to be a subquery, since that would read the live rows
+     *
+     * @return static
+     * @throws \LogicException
+     */
+    protected function newSubquery(): static
+    {
+        throw new \LogicException('A temporal query cannot be used as a subquery. Read its keys first and pass them as an array.');
+    }
+
+    /**
      * Refuse to write, since the past cannot be changed and the live rows are not what was queried
      *
      * @param string|null $set

@@ -20,19 +20,12 @@ trait InteractsWithNestedRelations
         $relations = explode('.', $nestedRelation);
         $model = $this->getModel();
 
-        $bindings = [];
+        return $this->addRelationCondition($boolean, $type, static function (self $query, string $parent) use ($model, $relations, $callback): array {
+            $bindings = [];
+            $subquery = $query->buildNestedRelationshipExistsSubquery($model, $relations, $callback, $parent, $bindings);
 
-        $subquery = $this->buildNestedRelationshipExistsSubquery($model, $relations, $callback, $bindings);
-        $subquery .= ' LIMIT 1';
-
-        $this->conditions[] = [
-            'type' => $type,
-            'subquery' => $subquery,
-            'bindings' => $bindings,
-            'boolean' => $boolean
-        ];
-
-        return $this;
+            return [$subquery, $bindings];
+        });
     }
 
 
@@ -42,16 +35,16 @@ trait InteractsWithNestedRelations
      * @param Model $model
      * @param array $relations
      * @param callable|null $callback
+     * @param string $parent
      * @param array $bindings
      * @return string
      */
-    private function buildNestedRelationshipExistsSubquery(Model $model, array $relations, ?callable $callback, array &$bindings): string
+    private function buildNestedRelationshipExistsSubquery(Model $model, array $relations, ?callable $callback, string $parent, array &$bindings): string
     {
         $quote = fn($identifier) => $this->quoteIdentifier($identifier);
 
         $subqueryParts = [];
         $currentModel = $model;
-        $parent = $this->tableReference();
         $usedNames = [$parent];
         $conditions = '';
         $joinBindings = [];
