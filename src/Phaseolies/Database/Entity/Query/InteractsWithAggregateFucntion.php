@@ -5,20 +5,48 @@ namespace Phaseolies\Database\Entity\Query;
 trait InteractsWithAggregateFucntion
 {
     /**
-     * Run a SQL aggregate function without eager loading.
+     * Run a SQL aggregate function and return its raw value.
      *
-     * @param string $expression The aggregate SQL expression (e.g. SUM(column))
+     * @param string $expression
+     * @return mixed
+     */
+    protected function fetchAggregate(string $expression): mixed
+    {
+        $query = $this->newAggregateQuery();
+
+        if (empty($query->groupBy)) {
+            $query->orderBy = [];
+            $query->limit = null;
+            $query->offset = null;
+        }
+
+        $result = $query->select(["{$expression} as aggregate"])->first();
+
+        return $result->aggregate ?? null;
+    }
+
+    /**
+     * Run a SQL aggregate function that returns a number.
+     *
+     * @param string $expression
      * @return float
      */
     protected function runAggregate(string $expression): float
     {
-        $query = $this->withoutEagerLoad();
+        return (float) ($this->fetchAggregate($expression) ?? 0);
+    }
 
-        $query->select(["{$expression} as aggregate"]);
+    /**
+     * Run MIN or MAX, which keep text and date values as they are.
+     *
+     * @param string $expression
+     * @return mixed
+     */
+    protected function runExtreme(string $expression): mixed
+    {
+        $value = $this->fetchAggregate($expression) ?? 0;
 
-        $result = $query->first();
-
-        return (float) ($result->aggregate ?? 0);
+        return is_string($value) && !is_numeric($value) ? $value : (float) $value;
     }
 
     /**
@@ -57,7 +85,7 @@ trait InteractsWithAggregateFucntion
     {
         $this->assertValidIdentifier($column);
 
-        return $this->runAggregate("MIN({$this->wrapColumn($column)})");
+        return $this->runExtreme("MIN({$this->wrapColumn($column)})");
     }
 
     /**
@@ -70,7 +98,7 @@ trait InteractsWithAggregateFucntion
     {
         $this->assertValidIdentifier($column);
 
-        return $this->runAggregate("MAX({$this->wrapColumn($column)})");
+        return $this->runExtreme("MAX({$this->wrapColumn($column)})");
     }
 
     /**
@@ -107,13 +135,7 @@ trait InteractsWithAggregateFucntion
      */
     protected function stdDevPhp(string $column): float
     {
-        $query = $this->withoutEagerLoad();
-
-        $varianceExpression = $this->getVarianceExpression($column);
-        $query->select(["{$varianceExpression} as aggregate"]);
-
-        $result = $query->first();
-        $variance = $result->aggregate ?? 0;
+        $variance = $this->fetchAggregate($this->getVarianceExpression($column));
 
         if ($variance === null || !is_numeric($variance) || $variance < 0) {
             return 0.0;
@@ -130,13 +152,7 @@ trait InteractsWithAggregateFucntion
      */
     protected function stdDevSql(string $column): float
     {
-        $query = $this->withoutEagerLoad();
-
-        $stdDevExpression = $this->getStandardDeviation($column);
-        $query->select(["{$stdDevExpression} as aggregate"]);
-
-        $result = $query->first();
-        $value = $result->aggregate ?? 0;
+        $value = $this->fetchAggregate($this->getStandardDeviation($column));
 
         if ($value === null || !is_numeric($value) || $value < 0) {
             return 0.0;
@@ -149,13 +165,13 @@ trait InteractsWithAggregateFucntion
      * Retrieve the grouped concatenation of values
      *
      * @param string $column
-     * @param string $separator Defaults to ','
+     * @param string $separator
      * @return string
      */
     public function groupConcat(string $column, string $separator = ','): string
     {
         $expression = $this->getGroupConcatExpression($column, $separator);
 
-        return (string) $this->runAggregate($expression);
+        return (string) $this->fetchAggregate($expression);
     }
 }

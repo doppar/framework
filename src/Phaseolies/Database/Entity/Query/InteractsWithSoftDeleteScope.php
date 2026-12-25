@@ -24,7 +24,7 @@ trait InteractsWithSoftDeleteScope
     /**
      * Include soft-deleted rows in the results.
      *
-     * @return self
+     * @return static
      * @throws \LogicException
      */
     public function withTrashed(): self
@@ -39,7 +39,7 @@ trait InteractsWithSoftDeleteScope
     /**
      * Return only soft-deleted rows.
      *
-     * @return self
+     * @return static
      * @throws \LogicException
      */
     public function onlyTrashed(): self
@@ -54,7 +54,7 @@ trait InteractsWithSoftDeleteScope
     /**
      * Exclude soft-deleted rows from the results (the default).
      *
-     * @return self
+     * @return static
      * @throws \LogicException
      */
     public function withoutTrashed(): self
@@ -73,7 +73,7 @@ trait InteractsWithSoftDeleteScope
      * such as saving or deleting a model that may already be trashed.
      *
      * @internal
-     * @return self
+     * @return static
      */
     public function withoutSoftDeleteScope(): self
     {
@@ -241,6 +241,16 @@ trait InteractsWithSoftDeleteScope
         }
 
         return [$sql === '' ? $constraint : "({$sql}) AND {$constraint}", $bindings];
+    }
+
+    /**
+     * Build the WHERE clause from the user's conditions alone
+     *
+     * @return array [sql, bindings]
+     */
+    protected function buildConditionWhereClause(): array
+    {
+        return parent::buildWhereClause();
     }
 
     /**
