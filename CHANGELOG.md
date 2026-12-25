@@ -1,5 +1,18 @@
 # Release Notes
 
+## v4.13.0 - 2026-12-25
+
+* Share one base class between the query builder and the entity builder by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/438
+* Fix query builder, entity builder, ORM and temporal query bugs by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/439
+* (feat) Add having() and havingRaw() to the query and entity builders by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/440
+* Add join shortcuts, multi-condition joins, firstOrAbort() and findOrAbort() by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/441
+* Add embedSum(), embedAvg(), embedMin() and embedMax() by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/442
+* Add browse() for pagination without a total count by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/443
+* Add subqueries to whereIn(), whereExists() and whereColumn() by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/444
+* Add orWhereRaw(), orHaving() and orHavingRaw() by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/445
+* Accept several columns in groupBy() by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/446
+* Add union() and unionAll() by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/447
+
 ## v4.12.0 - 2026-12-23
 
 * (feat) Remove make:auth in favor of doppar/foyer by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/436
