@@ -17,6 +17,7 @@ abstract class BaseBuilder
     use InteractsWithHaving;
     use InteractsWithJoins;
     use InteractsWithRowLocks;
+    use InteractsWithSubqueries;
 
     /**
      * Holds the PDO instance for database connectivity.
@@ -754,10 +755,10 @@ abstract class BaseBuilder
      * Add a WHERE IN condition
      *
      * @param string $field
-     * @param array $values
+     * @param array|self $values
      * @return static
      */
-    public function whereIn(string $field, array $values): self
+    public function whereIn(string $field, array|self $values): self
     {
         return $this->addInCondition('AND', $field, $values, 'IN');
     }
@@ -766,10 +767,10 @@ abstract class BaseBuilder
      * Add a OR WHERE IN condition
      *
      * @param string $field
-     * @param array $values
+     * @param array|self $values
      * @return static
      */
-    public function orWhereIn(string $field, array $values): self
+    public function orWhereIn(string $field, array|self $values): self
     {
         return $this->addInCondition('OR', $field, $values, 'IN');
     }
@@ -778,10 +779,10 @@ abstract class BaseBuilder
      * Add a WHERE NOT IN condition
      *
      * @param string $field
-     * @param array $values
+     * @param array|self $values
      * @return static
      */
-    public function whereNotIn(string $field, array $values): self
+    public function whereNotIn(string $field, array|self $values): self
     {
         return $this->addInCondition('AND', $field, $values, 'NOT IN');
     }
@@ -790,10 +791,10 @@ abstract class BaseBuilder
      * Add a OR WHERE NOT IN condition
      *
      * @param string $field
-     * @param array $values
+     * @param array|self $values
      * @return static
      */
-    public function orWhereNotIn(string $field, array $values): self
+    public function orWhereNotIn(string $field, array|self $values): self
     {
         return $this->addInCondition('OR', $field, $values, 'NOT IN');
     }
@@ -1446,9 +1447,10 @@ abstract class BaseBuilder
         $driver = $this->getDriver();
         $limited = $this->limit !== null || $this->offset !== null;
 
-        if ($this->joins === [] && (!$limited || ($driver === 'mysql' && $this->offset === null))) {
-            [$where, $bindings] = $this->buildWhereClause();
+        [$where, $bindings] = $this->buildWhereClause();
+        $materialize = $driver === 'mysql' && $this->readsItsOwnTable($where);
 
+        if ($this->joins === [] && !$materialize && (!$limited || ($driver === 'mysql' && $this->offset === null))) {
             if ($where) {
                 $sql .= " WHERE {$where}";
             }
@@ -1485,6 +1487,10 @@ abstract class BaseBuilder
                 . " IN (SELECT doppar_table, doppar_row FROM doppar_rows)";
 
             return [$sql, [...$rows->getSelectBindings(), ...$setBindings]];
+        }
+
+        if ($materialize && !$limited) {
+            $rows->limit = PHP_INT_MAX;
         }
 
         $rows->fields = [];

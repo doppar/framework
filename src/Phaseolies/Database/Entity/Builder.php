@@ -447,20 +447,39 @@ class Builder extends BaseBuilder
         }
 
         $model = $this->getModel();
-        $relatedQuery = $this->subqueryFor($model, $relation, $callback);
-        $bindings = [];
 
-        $subquery = $model->getLastRelationType() === 'bindToMany'
-            ? $this->buildManyToManySubquery($model, $relatedQuery, $callback !== null, $bindings)
-            : $this->buildDirectRelationshipSubquery($model, $relatedQuery, $bindings);
+        return $this->addRelationCondition($boolean, $type, static function (self $query, string $parent) use ($model, $relation, $callback): array {
+            $relatedQuery = $query->subqueryFor($model, $relation, $callback);
+            $bindings = [];
 
-        $subquery .= ' LIMIT 1';
+            $subquery = $model->getLastRelationType() === 'bindToMany'
+                ? $query->buildManyToManySubquery($model, $relatedQuery, $callback !== null, $parent, $bindings)
+                : $query->buildDirectRelationshipSubquery($model, $relatedQuery, $parent, $bindings);
+
+            return [$subquery, $bindings];
+        });
+    }
+
+    /**
+     * Add a condition on a relation, which can be built again when its parent table gets another name
+     *
+     * @param string $boolean
+     * @param string $type
+     * @param \Closure(self, string): array{0: string, 1: array} $build
+     * @return self
+     */
+    private function addRelationCondition(string $boolean, string $type, \Closure $build): self
+    {
+        $parent = $this->tableReference();
+        [$subquery, $bindings] = $build($this, $parent);
 
         $this->conditions[] = [
             'type' => $type,
-            'subquery' => $subquery,
+            'subquery' => "{$subquery} LIMIT 1",
             'bindings' => $bindings,
-            'boolean' => $boolean
+            'boolean' => $boolean,
+            'parent' => $parent,
+            'build' => $build,
         ];
 
         return $this;
@@ -472,10 +491,11 @@ class Builder extends BaseBuilder
      * @param Model $model
      * @param self $relatedQuery
      * @param bool $constrained
+     * @param string $parent
      * @param array $bindings
      * @return string
      */
-    private function buildManyToManySubquery(Model $model, self $relatedQuery, bool $constrained, array &$bindings): string
+    private function buildManyToManySubquery(Model $model, self $relatedQuery, bool $constrained, string $parent, array &$bindings): string
     {
         $pivotTable = $model->getLastPivotTable();
         $foreignKey = $model->getLastForeignKey();
@@ -485,7 +505,7 @@ class Builder extends BaseBuilder
 
         $quote = fn($identifier) => $this->quoteIdentifier($identifier);
 
-        $usedNames = [$this->tableReference()];
+        $usedNames = [$parent];
         [$pivotSql, $pivot] = $this->subqueryTable($pivotTable, $usedNames);
         [$relatedSql, $related] = $this->subqueryTable($relatedTable, $usedNames);
 
@@ -499,7 +519,7 @@ class Builder extends BaseBuilder
             array_push($bindings, ...$relatedQuery->getJoinBindings());
         }
 
-        $subquery .= " WHERE {$quote($pivot)}.{$quote($foreignKey)} = {$quote($this->tableReference())}.{$quote($model->getKeyName())}";
+        $subquery .= " WHERE {$quote($pivot)}.{$quote($foreignKey)} = {$quote($parent)}.{$quote($model->getKeyName())}";
 
         $subquery .= $this->compileRelatedConditions($relatedQuery, [$relatedTable => $related, $pivotTable => $pivot], $related, $bindings);
 
@@ -515,10 +535,11 @@ class Builder extends BaseBuilder
      *
      * @param Model $model
      * @param self $relatedQuery
+     * @param string $parent
      * @param array $bindings
      * @return string
      */
-    private function buildDirectRelationshipSubquery(Model $model, self $relatedQuery, array &$bindings): string
+    private function buildDirectRelationshipSubquery(Model $model, self $relatedQuery, string $parent, array &$bindings): string
     {
         $foreignKey = $model->getLastForeignKey();
         $localKey = $model->getLastLocalKey();
@@ -526,11 +547,11 @@ class Builder extends BaseBuilder
 
         $quote = fn($identifier) => $this->quoteIdentifier($identifier);
 
-        $usedNames = [$this->tableReference()];
+        $usedNames = [$parent];
         [$relatedSql, $related] = $this->subqueryTable($relatedTable, $usedNames);
 
         $subquery = "SELECT 1 FROM {$relatedSql}{$relatedQuery->compileJoins()}"
-            . " WHERE {$quote($related)}.{$quote($foreignKey)} = {$quote($this->tableReference())}.{$quote($localKey)}";
+            . " WHERE {$quote($related)}.{$quote($foreignKey)} = {$quote($parent)}.{$quote($localKey)}";
         array_push($bindings, ...$relatedQuery->getJoinBindings());
 
         $subquery .= $this->compileRelatedConditions($relatedQuery, [$relatedTable => $related], $related, $bindings);
@@ -648,13 +669,13 @@ class Builder extends BaseBuilder
      * Qualify the column names of a query, including those of nested groups,
      * with the names that its tables are referred to by.
      *
-     * @param self $query
+     * @param BaseBuilder $query
      * @param array<string, string> $references
      * @param string $default
      * @param array<int, string>|null $only
      * @return void
      */
-    private function qualifyColumns(self $query, array $references, string $default, ?array $only = null): void
+    private function qualifyColumns(BaseBuilder $query, array $references, string $default, ?array $only = null): void
     {
         $qualify = function (string $column) use ($references, $default, $only): string {
             if (preg_match('/^[A-Za-z_]\w*$/', $column)) {
@@ -674,6 +695,17 @@ class Builder extends BaseBuilder
             if ($type === 'NESTED') {
                 $condition['query'] = clone $condition['query'];
                 $this->qualifyColumns($condition['query'], $references, $default, $only);
+            } elseif ($type === 'COLUMN') {
+                $condition['first'] = $qualify($condition['first']);
+                $condition['second'] = $qualify($condition['second']);
+            } elseif (isset($condition['build'])) {
+                $condition = $this->renameParent($condition, $references);
+            } elseif (isset($condition['query'])) {
+                $condition['query'] = $this->renameOuterTables($condition['query'], $references);
+
+                if (isset($condition['column'])) {
+                    $condition['column'] = $qualify($condition['column']);
+                }
             } elseif (isset($condition['part'])) {
                 $condition['column'] = $qualify($condition['column']);
                 $condition[1] = $this->timeframeExpression($condition['column'], $condition['part']);
@@ -700,6 +732,49 @@ class Builder extends BaseBuilder
 
         $query->groupBy = array_map($qualifyUnlessAlias, $query->groupBy);
         $query->having = $query->renameHavingColumns($query->having, $qualifyUnlessAlias);
+    }
+
+    /**
+     * Build a relation condition again when its parent table is referred to by another name
+     *
+     * @param array $condition
+     * @param array<string, string> $references
+     * @return array
+     */
+    private function renameParent(array $condition, array $references): array
+    {
+        $parent = $references[$condition['parent']] ?? $condition['parent'];
+
+        if ($parent !== $condition['parent']) {
+            [$subquery, $bindings] = $condition['build']($this, $parent);
+            $condition = ['subquery' => "{$subquery} LIMIT 1", 'bindings' => $bindings, 'parent' => $parent] + $condition;
+        }
+
+        return $condition;
+    }
+
+    /**
+     * Point the columns a subquery takes from the outer query to the new names of the outer tables
+     *
+     * @param BaseBuilder $query
+     * @param array<string, string> $references
+     * @return BaseBuilder
+     */
+    private function renameOuterTables(BaseBuilder $query, array $references): BaseBuilder
+    {
+        $own = array_map($query->referenceOf(...), [$query->table, ...array_column($query->joins, 'table')]);
+        $renamed = array_filter(
+            $references,
+            fn(string $name, string $table) => $name !== $table && !in_array($table, $own, true),
+            ARRAY_FILTER_USE_BOTH
+        );
+
+        if ($renamed !== []) {
+            $query = clone $query;
+            $this->qualifyColumns($query, $renamed, '', []);
+        }
+
+        return $query;
     }
 
     /**

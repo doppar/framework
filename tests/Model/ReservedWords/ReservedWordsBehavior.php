@@ -301,6 +301,17 @@ abstract class ReservedWordsTest extends ModelQueryDriverTestCase
         $this->assertSame(3, Order::query()->count());
     }
 
+    public function testSubqueries(): void
+    {
+        $orders = fn() => Order::query()->whereColumn('order.group', 'group.id')->where('from', 'cid');
+
+        $this->assertCount(1, Group::query()->whereExists($orders())->get()->all());
+        $this->assertCount(1, Group::query()->whereNotExists($orders())->get()->all());
+        $this->assertCount(1, Group::query()->whereIn('id', Order::query()->select('group')->where('from', 'cid'))->get()->all());
+        $this->assertTrue(Order::query()->whereIn('from', Order::query()->select('from')->where('from', 'cid'))->update(['to' => 'zed']));
+        $this->assertSame(['cid'], $this->from(Order::query()->where('to', 'zed')->get()));
+    }
+
     public function testRelations(): void
     {
         $this->assertSame('red', Order::find(1)->owner->select);

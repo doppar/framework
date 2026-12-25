@@ -5,6 +5,7 @@ namespace Tests\Unit\Builder;
 use Phaseolies\Database\Database;
 use Phaseolies\Database\Entity\Attributes\SoftDeletes;
 use Phaseolies\Database\Entity\Model;
+use Phaseolies\Database\Entity\Query\Builder as QueryBuilder;
 use Tests\Support\Database\ModelQueryDriverTestCase;
 
 class RelationQueryUser extends Model
@@ -485,6 +486,162 @@ abstract class EntityRelationQueryDriverTestCase extends ModelQueryDriverTestCas
             try {
                 RelationQueryUser::query()->{$method}('posts', 'views) FROM dpr_rel_posts --');
                 $this->fail("{$method}() accepted an unsafe column");
+            } catch (\InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    private function names($query): array
+    {
+        return $this->column($query->orderBy('id')->get(), 'name');
+    }
+
+    public function testAColumnCanBeComparedWithASubquery(): void
+    {
+        $live = RelationQueryPost::query()->select('user_id')->where('live', 1);
+
+        $this->assertSame(['ann', 'cid'], $this->names(RelationQueryUser::query()->whereIn('id', $live)));
+        $this->assertSame(['bob', 'dee'], $this->names(RelationQueryUser::query()->whereNotIn('id', $live)));
+        $this->assertSame(['ann', 'bob', 'cid'], $this->names(RelationQueryUser::query()->where('name', 'bob')->orWhereIn('id', $live)));
+        $this->assertSame(['bob', 'dee'], $this->names(RelationQueryUser::query()->where('name', 'bob')->orWhereNotIn('id', $live)));
+        $this->assertSame(['ann'], $this->names(
+            RelationQueryUser::query()->where('team', 'p1')->whereIn('id', $live)->where('name', 'ann')
+        ));
+        $this->assertSame(['ann'], $this->names(RelationQueryUser::query()->whereIn('id', new QueryBuilder($this->pdo, 'dpr_rel_posts')
+            ->select('user_id')->where('title', 'p2'))));
+    }
+
+    public function testASubqueryIsCopiedWhenItIsAdded(): void
+    {
+        $posts = RelationQueryPost::query()->select('user_id')->where('live', 1);
+        $users = RelationQueryUser::query()->whereIn('id', $posts);
+        $posts->where('title', 'none');
+
+        $this->assertSame(['ann', 'cid'], $this->names($users));
+        $this->assertSame(2, $users->count());
+        $this->assertCount(1, $users->paginate(1)['data']);
+    }
+
+    public function testSubqueriesKeepTheirOwnClauses(): void
+    {
+        $newest = RelationQueryPost::query()->select('user_id')->orderBy('id', 'DESC')->limit(1);
+        $busy = RelationQueryPost::query()->select('user_id')->groupBy('user_id')->havingRaw('COUNT(*) > ?', [2]);
+        $commented = RelationQueryPost::query()->select('user_id')
+            ->join('dpr_rel_comments', fn($join) => $join->on('dpr_rel_comments.post_id', 'dpr_rel_posts.id')->where('body', 'c3'));
+        $tags = RelationQueryTag::query()->select('id');
+
+        $this->assertSame(['cid'], $this->names(RelationQueryUser::query()->whereIn('id', $newest)));
+        $this->assertSame(['ann', 'cid'], $this->names(RelationQueryUser::query()->whereIn('id', $busy)));
+        $this->assertSame(['bob'], $this->names(RelationQueryUser::query()->whereIn('id', $commented)));
+        $this->assertSame(2, RelationQueryTag::query()->whereIn('id', $tags)->count());
+        $this->assertSame(3, (new QueryBuilder($this->pdo, 'dpr_rel_user_tag'))->whereIn('tag_id', $tags)->count());
+        $this->assertSame(['p1', 'p2', 'p3'], $this->column(RelationQueryPost::query()
+            ->whereIn('id', RelationQueryUser::find(1)->posts()->select('id'))->orderBy('id')->get(), 'title'));
+    }
+
+    public function testRowsCanBeFilteredByWhatASubqueryFinds(): void
+    {
+        $live = fn() => RelationQueryPost::query()->whereColumn('dpr_rel_posts.user_id', 'dpr_rel_users.id')->where('live', 1);
+
+        $this->assertSame(['ann', 'cid'], $this->names(RelationQueryUser::query()->whereExists($live())));
+        $this->assertSame(['bob', 'dee'], $this->names(RelationQueryUser::query()->whereNotExists($live())));
+        $this->assertSame(['ann', 'cid', 'dee'], $this->names(RelationQueryUser::query()->where('name', 'dee')->orWhereExists($live())));
+        $this->assertSame(['ann', 'bob', 'dee'], $this->names(RelationQueryUser::query()->where('name', 'ann')->orWhereNotExists($live())));
+        $this->assertSame(['cid'], $this->names(RelationQueryUser::query()->where('boss_id', 1)->where(
+            fn($query) => $query->whereExists($live())->orWhere('name', 'none')
+        )->where('team', 'p5')));
+
+        $rows = (new QueryBuilder($this->pdo, 'dpr_rel_users'))->whereExists($live())->orderBy('id')->get()->all();
+        $this->assertSame(['ann', 'cid'], array_column($rows, 'name'));
+    }
+
+    public function testTwoColumnsCanBeCompared(): void
+    {
+        $titles = fn($query) => $this->column($query->orderBy('dpr_rel_posts.id')->get(), 'title');
+        $posts = fn() => RelationQueryPost::query()->join('dpr_rel_users', 'dpr_rel_users.id', 'dpr_rel_posts.user_id')->select('title');
+
+        $this->assertSame(['p1', 'p5'], $titles($posts()->whereColumn('title', 'team')));
+        $this->assertSame(['p1', 'p2', 'p5'], $titles($posts()->where('title', 'p2')->orWhereColumn('title', '=', 'team')));
+        $this->assertSame(['ann', 'bob', 'cid'], $this->names(
+            RelationQueryUser::query()->present('posts', fn($query) => $query->whereColumn('user_id', '<', 'id'))
+        ));
+    }
+
+    public function testSubqueriesFollowARelationThatRenamesItsTable(): void
+    {
+        $posts = fn() => RelationQueryPost::query()->whereColumn('dpr_rel_posts.user_id', 'dpr_rel_users.id');
+        $staff = fn($callback) => $this->names(RelationQueryUser::query()->present('staff', $callback));
+
+        $this->assertSame(['ann'], $staff(fn($query) => $query->whereExists($posts())));
+        $this->assertSame(['cid'], $staff(fn($query) => $query->whereNotExists($posts())));
+        $this->assertSame(['ann'], $staff(fn($query) => $query->where(fn($nested) => $nested->whereExists($posts()))));
+        $this->assertSame(['ann'], $staff(fn($query) => $query->whereIn('id', RelationQueryPost::query()->select('user_id'))));
+        $this->assertSame(['ann'], $staff(fn($query) => $query->present('posts')));
+        $this->assertSame(['ann'], $staff(fn($query) => $query->present('staff')));
+        $this->assertSame(['ann', 'cid'], $staff(fn($query) => $query->absent('staff')));
+        $this->assertSame(['ann'], $staff(fn($query) => $query->present('posts.comments')));
+        $this->assertSame(['ann'], $staff(fn($query) => $query->present('tags')));
+    }
+
+    public function testRowsCanBeChangedByWhatTheirOwnTableHolds(): void
+    {
+        $bosses = fn() => RelationQueryUser::query()->select('boss_id')->whereNotNull('boss_id');
+
+        $this->assertTrue(RelationQueryUser::query()->whereIn('id', $bosses())->update(['team' => 'boss']));
+        $this->assertSame(['ann', 'cid'], $this->names(RelationQueryUser::query()->where('team', 'boss')));
+
+        $this->assertTrue(RelationQueryUser::query()->present('staff')->update(['team' => 'chief']));
+        $this->assertSame(['ann', 'cid'], $this->names(RelationQueryUser::query()->where('team', 'chief')));
+
+        RelationQueryUser::query()->whereIn('id', $bosses())->orderBy('id', 'DESC')->limit(1)->update(['team' => 'last']);
+        $this->assertSame(['cid'], $this->names(RelationQueryUser::query()->where('team', 'last')));
+
+        $this->assertTrue(RelationQueryUser::query()->whereNotIn('id', $bosses())->delete());
+        $this->assertSame(['ann', 'cid'], $this->names(RelationQueryUser::query()));
+
+        RelationQueryPost::query()->whereIn('user_id', RelationQueryUser::query()->select('id')->where('name', 'ann'))->delete();
+        $this->assertSame(4, $this->rows('dpr_rel_posts'));
+    }
+
+    public function testAQueryIsFreedAsSoonAsItIsNotUsed(): void
+    {
+        $queries = [
+            'relation' => fn() => RelationQueryUser::query()->present('staff', fn($query) => $query->present('posts')),
+            'nested relation' => fn() => RelationQueryUser::query()->absent('posts.comments'),
+            'exists' => fn() => RelationQueryUser::query()->whereExists(RelationQueryPost::query()),
+            'in' => fn() => RelationQueryUser::query()->whereIn('id', RelationQueryPost::query()->select('user_id')),
+        ];
+        gc_disable();
+
+        try {
+            foreach ($queries as $case => $build) {
+                $query = $build();
+                $query->get();
+                $reference = \WeakReference::create($query);
+                unset($query);
+
+                $this->assertNull($reference->get(), $case);
+            }
+        } finally {
+            gc_enable();
+        }
+    }
+
+    public function testUnclearSubqueriesAreRefused(): void
+    {
+        $calls = [
+            'every column' => fn() => RelationQueryUser::query()->whereIn('id', RelationQueryPost::query()),
+            'two columns' => fn() => RelationQueryUser::query()->whereIn('id', RelationQueryPost::query()->select('id', 'user_id')),
+            'unsafe column' => fn() => RelationQueryUser::query()->whereColumn('id', 'id) OR (1=1'),
+            'unsafe operator' => fn() => RelationQueryUser::query()->whereColumn('id', '= 1 OR', 'id'),
+            'missing column' => fn() => RelationQueryUser::query()->whereColumn('id'),
+        ];
+
+        foreach ($calls as $case => $call) {
+            try {
+                $call();
+                $this->fail("{$case} was accepted");
             } catch (\InvalidArgumentException) {
                 $this->addToAssertionCount(1);
             }
