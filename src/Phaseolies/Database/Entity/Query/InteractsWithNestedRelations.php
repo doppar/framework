@@ -54,6 +54,7 @@ trait InteractsWithNestedRelations
         $parent = $this->tableReference();
         $usedNames = [$parent];
         $conditions = '';
+        $joinBindings = [];
         $parentColumn = '';
         $last = array_key_last($relations);
 
@@ -101,6 +102,7 @@ trait InteractsWithNestedRelations
 
             if ($relatedQuery->joins !== []) {
                 $subqueryParts['joins'][] = ltrim($relatedQuery->compileJoins());
+                array_push($joinBindings, ...$relatedQuery->getJoinBindings());
             }
 
             $references[$relatedTable] = $related;
@@ -122,6 +124,8 @@ trait InteractsWithNestedRelations
         }
 
         $subquery .= " WHERE {$subqueryParts['where']}{$conditions}";
+
+        array_unshift($bindings, ...$joinBindings);
 
         return isset($relatedQuery)
             ? $this->filterRelatedGroups($subquery, $relatedQuery, $parentColumn, $bindings)

@@ -496,6 +496,7 @@ class Builder extends BaseBuilder
         if ($constrained || $softDeleteConstraint !== null || $relatedQuery->conditions !== [] || $relatedQuery->joins !== []) {
             $subquery .= " INNER JOIN {$relatedSql} ON {$quote($pivot)}.{$quote($relatedKey)} = {$quote($related)}.{$quote($relatedPrimaryKey)}"
                 . $relatedQuery->compileJoins();
+            array_push($bindings, ...$relatedQuery->getJoinBindings());
         }
 
         $subquery .= " WHERE {$quote($pivot)}.{$quote($foreignKey)} = {$quote($this->tableReference())}.{$quote($model->getKeyName())}";
@@ -530,6 +531,7 @@ class Builder extends BaseBuilder
 
         $subquery = "SELECT 1 FROM {$relatedSql}{$relatedQuery->compileJoins()}"
             . " WHERE {$quote($related)}.{$quote($foreignKey)} = {$quote($this->tableReference())}.{$quote($localKey)}";
+        array_push($bindings, ...$relatedQuery->getJoinBindings());
 
         $subquery .= $this->compileRelatedConditions($relatedQuery, [$relatedTable => $related], $related, $bindings);
 
@@ -1303,6 +1305,45 @@ class Builder extends BaseBuilder
         }
 
         return $query->where($key, $id)->first();
+    }
+
+    /**
+     * Find a model by its primary key, or abort the request when it or any of several is missing
+     *
+     * @param mixed $id
+     * @param int $code
+     * @param string $message
+     * @return mixed
+     * @throws \Phaseolies\Http\Exceptions\HttpException|\Phaseolies\Http\Exceptions\HttpResponseException
+     */
+    public function findOrAbort($id, int $code = 404, string $message = '')
+    {
+        $found = $this->find($id);
+
+        if ($found === null || ($found instanceof Collection && !$this->holdsEveryKey($found, $id))) {
+            abort($code, $message);
+        }
+
+        return $found;
+    }
+
+    /**
+     * Check if the models found cover every primary key that was asked for
+     *
+     * @param Collection $models
+     * @param array $ids
+     * @return bool
+     */
+    private function holdsEveryKey(Collection $models, array $ids): bool
+    {
+        $wanted = array_unique(array_map($this->relationKey(...), $ids));
+        $keys = [];
+
+        foreach ($models as $model) {
+            $keys[(string) $model->getKey()] = true;
+        }
+
+        return count(isset($keys['']) ? $models->all() : $keys) >= count($wanted);
     }
 
     /**

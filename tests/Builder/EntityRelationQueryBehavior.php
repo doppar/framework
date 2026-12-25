@@ -300,6 +300,28 @@ abstract class EntityRelationQueryDriverTestCase extends ModelQueryDriverTestCas
         $this->assertSame(0, RelationQueryUser::where('team', 'z')->count());
     }
 
+    public function testJoinConditionsWithValuesWorkInsideRelations(): void
+    {
+        $names = fn($query) => $this->column($query->orderBy('id')->get(), 'name');
+        $commented = fn($body) => fn($q) => $q
+            ->join('dpr_rel_comments', fn($join) => $join->on('dpr_rel_comments.post_id', 'dpr_rel_posts.id')->where('dpr_rel_comments.body', $body))
+            ->where('dpr_rel_posts.title', '!=', 'p9');
+
+        $this->assertSame(['ann'], $names(RelationQueryUser::query()->where('team', 'p1')->present('posts', $commented('c1'))));
+        $this->assertSame(['bob'], $names(RelationQueryUser::query()->present('posts', $commented('c3'))));
+        $this->assertSame(['ann', 'cid', 'dee'], $names(RelationQueryUser::query()->absent('posts', $commented('c3'))));
+        $this->assertSame(['ann'], $names(RelationQueryUser::query()->present('staff.posts', $commented('c3'))));
+
+        $tagged = fn($q) => $q->join('dpr_rel_plain', fn($join) => $join->where('dpr_rel_tags.name', 'red'), type: 'left')->where('dpr_rel_tags.name', 'blue');
+        $this->assertSame(['ann', 'bob'], $names(RelationQueryUser::query()->present('tags', $tagged)));
+
+        $this->assertSame(
+            ['ann' => ['p1'], 'bob' => [], 'cid' => [], 'dee' => []],
+            $this->perUser(RelationQueryUser::query()->embed('posts', fn($q) => $commented('c1')($q)->select('dpr_rel_posts.*')), 'posts', 'title')
+        );
+        $this->assertSame(1, RelationQueryUser::query()->orderBy('id')->embedCount('posts', $commented('c2'))->first()->posts_count);
+    }
+
     public function testALimitAppliesToEachParent(): void
     {
         $this->assertSame(
