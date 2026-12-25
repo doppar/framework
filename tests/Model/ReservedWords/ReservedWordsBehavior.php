@@ -307,6 +307,8 @@ abstract class ReservedWordsTest extends ModelQueryDriverTestCase
         $this->assertSame(['ann', 'bob'], $this->from(Group::find(1)->orders));
         $this->assertSame(['ann', 'bob'], $this->from(Group::query()->embed('orders')->orderBy('id')->first()->orders));
         $this->assertEquals(2, Group::query()->embedCount('orders')->orderBy('id')->first()->orders_count);
+        $this->assertSame('bob', Group::query()->embedMax('orders', 'from')->orderBy('id')->first()->orders_max_from);
+        $this->assertSame('ann', Group::query()->embedMin('orders', 'order.from')->orderBy('id')->first()->orders_min_from);
         $this->assertCount(
             1,
             Group::query()->present('orders', fn(Builder $query) => $query->where('from', 'cid'))->get()->all()

@@ -147,7 +147,7 @@ class TemporalManager
             $recordId = (int) $pdo->lastInsertId() ?: null;
         }
 
-        $snapshot = $model->storedAttributes();
+        $snapshot = $model->onlyColumnAttributes($model->storedAttributes());
         if (!isset($snapshot[$model->getPrimaryKey()]) && $recordId !== null) {
             $snapshot[$model->getPrimaryKey()] = $recordId;
         }

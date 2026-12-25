@@ -566,4 +566,19 @@ abstract class TemporalBranchTest extends ModelQueryDriverTestCase
             $this->addToAssertionCount(1);
         }
     }
+
+    public function testSnapshotsHoldOnlyTheColumnsOfTheTable(): void
+    {
+        $record = MockTemporalRecord::create(['title' => 'one', 'status' => 'draft', 'body' => 'text']);
+        $record->setLoadedAttribute('comments_sum_votes', 5.0);
+        $record->title = 'two';
+        $record->save();
+
+        $snapshots = $this->pdo->query("SELECT snapshot FROM {$record->historyTable()} ORDER BY history_id")->fetchAll(\PDO::FETCH_COLUMN);
+        $snapshot = json_decode(end($snapshots), true);
+
+        $this->assertSame('two', $snapshot['title']);
+        $this->assertArrayNotHasKey('comments_sum_votes', $snapshot);
+        $this->assertSame(5.0, $record->comments_sum_votes);
+    }
 }

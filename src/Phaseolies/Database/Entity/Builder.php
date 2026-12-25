@@ -1171,14 +1171,15 @@ class Builder extends BaseBuilder
     {
         $relations = $this->eagerLoad;
 
-        uksort($relations, fn($a, $b) => [str_starts_with($a, 'count:'), substr_count($a, '.')]
-            <=> [str_starts_with($b, 'count:'), substr_count($b, '.')]);
+        $aggregates = array_map($this->parseAggregate(...), array_combine(array_keys($relations), array_keys($relations)));
+        $order = fn(string $name) => [isset($aggregates[$name]), substr_count($aggregates[$name][2] ?? $name, '.')];
+
+        uksort($relations, fn($a, $b) => $order($a) <=> $order($b));
 
         foreach ($relations as $relation => $constraint) {
-            // Check if this is a count relation
-            if (str_starts_with($relation, 'count:')) {
-                $actualRelation = substr($relation, 6);
-                $this->loadRelationCount($collection, $actualRelation, $constraint);
+            if (isset($aggregates[$relation])) {
+                [$function, $column, $aggregated] = $aggregates[$relation];
+                $this->loadRelationAggregate($collection, $aggregated, $function, $column, $constraint);
                 continue;
             }
 
@@ -1761,18 +1762,82 @@ class Builder extends BaseBuilder
      */
     public function embedCount($relations, ?callable $callback = null): self
     {
-        if (is_string($relations)) {
-            $this->eagerLoad["count:{$relations}"] = $callback;
-            return $this;
+        return $this->embedAggregate('count', $relations, $callback);
+    }
+
+    /**
+     * Add the sum of a column of related records to be loaded with the query
+     *
+     * @param string|array $relations
+     * @param string $column
+     * @param callable|null $callback
+     * @return self
+     */
+    public function embedSum($relations, string $column, ?callable $callback = null): self
+    {
+        return $this->embedAggregate('sum', $relations, $callback, $column);
+    }
+
+    /**
+     * Add the average of a column of related records to be loaded with the query
+     *
+     * @param string|array $relations
+     * @param string $column
+     * @param callable|null $callback
+     * @return self
+     */
+    public function embedAvg($relations, string $column, ?callable $callback = null): self
+    {
+        return $this->embedAggregate('avg', $relations, $callback, $column);
+    }
+
+    /**
+     * Add the lowest value of a column of related records to be loaded with the query
+     *
+     * @param string|array $relations
+     * @param string $column
+     * @param callable|null $callback
+     * @return self
+     */
+    public function embedMin($relations, string $column, ?callable $callback = null): self
+    {
+        return $this->embedAggregate('min', $relations, $callback, $column);
+    }
+
+    /**
+     * Add the highest value of a column of related records to be loaded with the query
+     *
+     * @param string|array $relations
+     * @param string $column
+     * @param callable|null $callback
+     * @return self
+     */
+    public function embedMax($relations, string $column, ?callable $callback = null): self
+    {
+        return $this->embedAggregate('max', $relations, $callback, $column);
+    }
+
+    /**
+     * Add an aggregate of one or more relations to be loaded with the query
+     *
+     * @param string $function
+     * @param string|array $relations
+     * @param callable|null $callback
+     * @param string|null $column
+     * @return self
+     */
+    private function embedAggregate(string $function, string|array $relations, ?callable $callback, ?string $column = null): self
+    {
+        if ($column !== null) {
+            $this->assertValidIdentifier($column);
+            $function .= "({$column})";
         }
 
-        if (is_array($relations)) {
-            foreach ($relations as $key => $value) {
-                if ($this->isCallback($value)) {
-                    $this->eagerLoad["count:{$key}"] = $value;
-                } else {
-                    $this->eagerLoad["count:{$value}"] = null;
-                }
+        foreach ((array) $relations as $key => $value) {
+            if ($this->isCallback($value)) {
+                $this->eagerLoad["{$function}:{$key}"] = $value;
+            } else {
+                $this->eagerLoad["{$function}:{$value}"] = $callback;
             }
         }
 
@@ -1780,87 +1845,129 @@ class Builder extends BaseBuilder
     }
 
     /**
-     * Load the count of a relationship for a collection of models
+     * Split the name of an embedded aggregate into its function, column and relation
+     *
+     * @param string $name
+     * @return array{0: string, 1: string|null, 2: string}|null
+     */
+    private function parseAggregate(string $name): ?array
+    {
+        if (!preg_match('/^(?:(count)|(sum|avg|min|max)\(([\w.]+)\)):(.+)$/', $name, $parts)) {
+            return null;
+        }
+
+        [$relations] = $this->parseNestedRelationWithColumns($parts[4]);
+
+        return [$parts[1] ?: $parts[2], $parts[3] ?: null, implode('.', $relations)];
+    }
+
+    /**
+     * Load an aggregate of a relationship for a collection of models
      *
      * @param Collection $collection
      * @param string $relation
+     * @param string $function
+     * @param string|null $column
      * @param callable|null $constraint
      * @return void
      */
-    protected function loadRelationCount(Collection $collection, string $relation, ?callable $constraint = null): void
-    {
+    protected function loadRelationAggregate(
+        Collection $collection,
+        string $relation,
+        string $function,
+        ?string $column = null,
+        ?callable $constraint = null
+    ): void {
         if (str_contains($relation, '.')) {
-            $this->loadNestedRelationCount($collection, $relation, $constraint);
+            [$models, $modelClass, $path] = $this->collectNestedRelatedModels($collection, $relation);
+
+            if ($models !== [] && $modelClass) {
+                $this->loadRelationAggregate(new Collection($modelClass, $models), $path, $function, $column, $constraint);
+            }
+
             return;
         }
 
+        $segments = explode('.', $column ?? '');
+        $attribute = "{$relation}_{$function}" . ($column === null ? '' : '_' . end($segments));
+
         foreach ($this->relationQueries($collection->all(), $relation) as [$query, $models]) {
             $this->constrainRelated($query, $constraint);
-            $query->assertWithoutHaving('embedCount() a relation');
+            $query->assertWithoutHaving('embed' . ucfirst($function) . '() a relation');
 
             $owner = $models[0];
             $manyToMany = $owner->getLastRelationType() === 'bindToMany';
             $localKey = $manyToMany ? $owner->getKeyName() : $owner->getLastLocalKey();
-            $column = $query->tableReference() . '.' . $owner->getLastForeignKey();
+            $parent = $query->tableReference() . '.' . $owner->getLastForeignKey();
 
             if ($manyToMany) {
                 $this->joinPivot($query, $owner);
-                $column = $owner->getLastPivotTable() . '.' . $owner->getLastForeignKey();
+                $parent = $owner->getLastPivotTable() . '.' . $owner->getLastForeignKey();
             }
 
-            $counts = $query->countForParents($column, $this->parentKeys($models, $localKey));
+            $values = $query->aggregateForParents($parent, $this->parentKeys($models, $localKey), $function, $column);
 
             foreach ($models as $model) {
-                $model->{$relation . '_count'} = $counts[$this->relationKey($model->{$localKey})] ?? 0;
+                $value = $values[$this->relationKey($model->{$localKey})] ?? null;
+                $model->setLoadedAttribute($attribute, $this->aggregateValue($function, $value));
             }
         }
     }
 
     /**
-     * Count the rows of each parent key
+     * Aggregate the rows of each parent key
      *
-     * @param string $column
+     * @param string $parent
      * @param array $keys
-     * @return array<string, int>
+     * @param string $function
+     * @param string|null $column
+     * @return array<string, mixed>
      */
-    private function countForParents(string $column, array $keys): array
+    private function aggregateForParents(string $parent, array $keys, string $function, ?string $column): array
     {
-        $counts = [];
+        if (
+            $column !== null && $this->joins !== [] && !str_contains($column, '.')
+            && in_array($column, $this->getTableColumns(), true)
+        ) {
+            $column = "{$this->tableReference()}.{$column}";
+        }
+
+        $expression = strtoupper($function) . '(' . ($column === null ? '*' : $this->wrapColumn($column)) . ')';
+        $values = [];
 
         foreach (array_chunk($keys, self::PARENT_KEYS_PER_QUERY) as $chunk) {
-            $query = $this->scopedToParents($column, $chunk)->withoutGrouping();
-            $query->fields = ["{$column} as doppar_parent", 'COUNT(*) as aggregate'];
-            $query->groupBy = [$column];
+            $query = $this->scopedToParents($parent, $chunk)->withoutGrouping();
+            $query->fields = ["{$parent} as doppar_parent", "{$expression} as aggregate"];
+            $query->groupBy = [$parent];
             $query->orderBy = [];
             $query->limit = null;
             $query->offset = null;
             $query->lock = null;
 
             foreach ($query->fetchRows() as $row) {
-                $counts[$this->relationKey($row['doppar_parent'])] = (int) $row['aggregate'];
+                $values[$this->relationKey($row['doppar_parent'])] = $row['aggregate'];
             }
         }
 
-        return $counts;
+        return $values;
     }
 
     /**
-     * Load nested relationship count (e.g., 'comments.reply_count')
+     * Convert the raw value of an embedded aggregate, which is null when there was nothing to aggregate
      *
-     * @param Collection $collection
-     * @param string $nestedRelation
-     * @param callable|null $constraint
-     * @return void
+     * @param string $function
+     * @param mixed $value
+     * @return mixed
      */
-    protected function loadNestedRelationCount(Collection $collection, string $nestedRelation, ?callable $constraint = null): void
+    private function aggregateValue(string $function, mixed $value): mixed
     {
-        [$allRelatedModels, $relatedModelClass, $nestedPath] = $this->collectNestedRelatedModels($collection, $nestedRelation);
-
-        // Load counts on the nested relation
-        if (!empty($allRelatedModels) && $relatedModelClass) {
-            $relatedCollection = new Collection($relatedModelClass, $allRelatedModels);
-            $this->loadRelationCount($relatedCollection, $nestedPath, $constraint);
-        }
+        return match (true) {
+            $function === 'count' => (int) $value,
+            $function === 'sum' => (float) $value,
+            $value === null => null,
+            is_string($value) && !is_numeric($value) => $value,
+            default => (float) $value,
+        };
     }
 
     /**

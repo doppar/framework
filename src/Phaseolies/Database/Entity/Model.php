@@ -516,6 +516,19 @@ abstract class Model implements Jsonable, \ArrayAccess, \JsonSerializable, \Stri
     }
 
     /**
+     * Get the given attributes that are backed by actual table columns
+     *
+     * @param array<string, mixed> $attributes
+     * @return array<string, mixed>
+     */
+    public function onlyColumnAttributes(array $attributes): array
+    {
+        $columns = $this->getTableColumnsForPersistence();
+
+        return empty($columns) ? $attributes : array_intersect_key($attributes, array_flip($columns));
+    }
+
+    /**
      * Get the persisted table columns for this model.
      *
      * @return array<int, string>
@@ -636,12 +649,25 @@ abstract class Model implements Jsonable, \ArrayAccess, \JsonSerializable, \Stri
         $value = $this->sanitize($value);
         $value = $this->castForSet($key, $value);
 
-        // Always track original value, when first setting
         if (!array_key_exists($key, $this->originalAttributes)) {
             $this->originalAttributes[$key] = $this->attributes[$key] ?? null;
         }
 
         $this->attributes[$key] = $value;
+    }
+
+    /**
+     * Set an attribute that was read from the database, so that it does not count as a change
+     *
+     * @internal
+     * @param string $key
+     * @param mixed $value
+     * @return void
+     */
+    public function setLoadedAttribute(string $key, mixed $value): void
+    {
+        $this->attributes[$key] = $value;
+        $this->originalAttributes[$key] = $value;
     }
 
     /**
