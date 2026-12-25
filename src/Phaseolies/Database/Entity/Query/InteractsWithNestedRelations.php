@@ -53,26 +53,24 @@ trait InteractsWithNestedRelations
         $currentModel = $model;
         $parent = $this->tableReference();
         $usedNames = [$parent];
-        $relatedTables = [];
+        $conditions = '';
+        $last = array_key_last($relations);
 
         foreach ($relations as $index => $relation) {
-            if (!method_exists($currentModel, $relation)) {
-                throw new \BadMethodCallException("Relationship {$relation} does not exist on model " . get_class($currentModel));
-            }
-
-            $currentModel->$relation();
+            $relatedQuery = $this->subqueryFor($currentModel, $relation, $index === $last ? $callback : null);
             $relationType = $currentModel->getLastRelationType();
-            $relatedModel = $currentModel->getLastRelatedModel();
             $foreignKey = $currentModel->getLastForeignKey();
 
-            $relatedModelInstance = new $relatedModel();
-            $relatedTable = $relatedModelInstance->getTable();
-            $relatedPrimaryKey = $relatedModelInstance->getKeyName();
+            $relatedModel = $relatedQuery->getModel();
+            $relatedTable = $relatedQuery->table;
+            $relatedPrimaryKey = $relatedModel->getKeyName();
+            $references = [];
 
             if ($relationType === 'bindToMany') {
                 $relatedKey = $currentModel->getLastRelatedKey();
                 [$sourceSql, $pivot] = $this->subqueryTable($currentModel->getLastPivotTable(), $usedNames);
                 [$relatedSql, $related] = $this->subqueryTable($relatedTable, $usedNames);
+                $references[$currentModel->getLastPivotTable()] = $pivot;
 
                 $link = "{$quote($pivot)}.{$quote($foreignKey)} = {$quote($parent)}.{$quote($currentModel->getKeyName())}";
                 $relatedJoin = "INNER JOIN {$relatedSql} ON {$quote($related)}.{$quote($relatedPrimaryKey)} = {$quote($pivot)}.{$quote($relatedKey)}";
@@ -94,9 +92,19 @@ trait InteractsWithNestedRelations
                 $subqueryParts['joins'][] = $relatedJoin;
             }
 
-            $relatedTables[] = [$relatedModel, $related];
+            if ($relatedQuery->joins !== []) {
+                $subqueryParts['joins'][] = ltrim($relatedQuery->compileJoins());
+            }
+
+            $references[$relatedTable] = $related;
+            $conditions .= $this->compileRelatedConditions($relatedQuery, $references, $related, $bindings);
+
+            if (($softDeleteConstraint = $relatedQuery->compileSoftDeleteConstraint($related)) !== null) {
+                $conditions .= " AND {$softDeleteConstraint}";
+            }
+
             $parent = $related;
-            $currentModel = $relatedModelInstance;
+            $currentModel = $relatedModel;
         }
 
         // Build the complete subquery
@@ -106,27 +114,7 @@ trait InteractsWithNestedRelations
             $subquery .= ' ' . implode(' ', $subqueryParts['joins']);
         }
 
-        $subquery .= " WHERE {$subqueryParts['where']}";
-
-        // Exclude soft-deleted rows on every table in the chain but the
-        // last, whose constraint follows the callback's trashed mode
-        array_pop($relatedTables);
-        foreach ($relatedTables as [$relatedModel, $relatedTable]) {
-            $subquery .= $this->relatedSoftDeleteClause($relatedModel, $relatedTable);
-        }
-
-        $subQueryBuilder = $currentModel->query($this->connectionName);
-
-        // Apply callback conditions on the final table
-        if ($callback) {
-            $callback($subQueryBuilder);
-
-            $subquery .= $this->compileCallbackConditions($subQueryBuilder, $currentModel->getTable(), $bindings, $parent);
-        }
-
-        if (($softDeleteConstraint = $subQueryBuilder->compileSoftDeleteConstraint($parent)) !== null) {
-            $subquery .= " AND {$softDeleteConstraint}";
-        }
+        $subquery .= " WHERE {$subqueryParts['where']}{$conditions}";
 
         return $subquery;
     }

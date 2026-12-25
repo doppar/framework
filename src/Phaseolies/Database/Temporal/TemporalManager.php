@@ -147,7 +147,7 @@ class TemporalManager
             $recordId = (int) $pdo->lastInsertId() ?: null;
         }
 
-        $snapshot = $model->getAttributes();
+        $snapshot = $model->storedAttributes();
         if (!isset($snapshot[$model->getPrimaryKey()]) && $recordId !== null) {
             $snapshot[$model->getPrimaryKey()] = $recordId;
         }
@@ -167,7 +167,7 @@ class TemporalManager
             'record_id'    => $recordId,
             'action'       => $action,
             'valid_from'   => $validFrom,
-            'snapshot'     => json_encode($snapshot, JSON_UNESCAPED_UNICODE),
+            'snapshot'     => json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
             'changed_cols' => $changedCols,
         ];
 
@@ -215,7 +215,7 @@ class TemporalManager
             'record_id'    => $model->getKey(),
             'action'       => 'branched',
             'valid_from'   => self::nowMicro($driver),
-            'snapshot'     => json_encode($snapshot, JSON_UNESCAPED_UNICODE),
+            'snapshot'     => json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
             'changed_cols' => null,
             'branch'       => $branch,
         ];
@@ -350,12 +350,6 @@ class TemporalManager
     /**
      * Normalize a user supplied point in time for comparison with `valid_from`.
      *
-     * Partial datetimes are expanded to the end of the given day, minute or
-     * second. On PostgreSQL `valid_from` is a TIMESTAMPTZ written with an
-     * explicit offset, so a value without one would be read in the session
-     * time zone instead of the application's; the application offset is
-     * appended to keep reads and writes in the same zone.
-     *
      * @param string $datetime
      * @param string $driver
      * @return string
@@ -366,23 +360,31 @@ class TemporalManager
 
         if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $datetime)) {
             $datetime .= ' 23:59:59.999999';
-        } elseif (preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/', $datetime)) {
+        } elseif (preg_match('/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}$/', $datetime)) {
             $datetime .= ':59.999999';
-        } elseif (preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $datetime)) {
+        } elseif (preg_match('/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}$/', $datetime)) {
             $datetime .= '.999999';
         }
 
         $hasOffset = (bool) preg_match('/(Z|[+-]\d{2}(:?\d{2})?)$/i', $datetime);
 
-        if ($driver === 'pgsql' && !$hasOffset) {
-            try {
-                return \Carbon\Carbon::parse($datetime)->format('Y-m-d H:i:s.uP');
-            } catch (\Throwable) {
-                return $datetime;
-            }
+        if ($driver === 'pgsql' && $hasOffset) {
+            return $datetime;
         }
 
-        return $datetime;
+        try {
+            $parsed = \Carbon\Carbon::parse($datetime);
+        } catch (\Throwable $e) {
+            if ($driver === 'pgsql') {
+                return $datetime;
+            }
+
+            throw new \InvalidArgumentException("Invalid temporal datetime [{$datetime}].", 0, $e);
+        }
+
+        return $driver === 'pgsql'
+            ? $parsed->format('Y-m-d H:i:s.uP')
+            : $parsed->setTimezone(date_default_timezone_get())->format('Y-m-d H:i:s.u');
     }
 
     /**

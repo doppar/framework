@@ -49,15 +49,9 @@ trait InteractsWithBigDataProcessing
         $processed = 0;
 
         while (true) {
-            $query = clone $this;
-            $query->orderBy = [];
-            $query->offset = null;
+            [$query, $key] = $this->newKeysetQuery($column, 'asc', $lastId);
 
-            if ($lastId !== null) {
-                $query->where($column, '>', $lastId);
-            }
-
-            $results = $query->orderBy($column)->limit($chunkSize)->get();
+            $results = $query->limit($chunkSize)->get();
             $count = $results->count();
 
             if ($count === 0) {
@@ -65,11 +59,15 @@ trait InteractsWithBigDataProcessing
             }
 
             $items = $results->all();
-            $lastId = end($items)->{$column};
+
+            if ($count === $chunkSize) {
+                $lastId = $this->getCursorValue(end($items), $key);
+            }
+
+            $this->withoutKeysetAlias($items);
             unset($items);
 
             $processed += $count;
-
             $processor($results, $processed, $total);
 
             unset($query, $results);
@@ -169,8 +167,14 @@ trait InteractsWithBigDataProcessing
         $base = clone $this;
 
         // Without a deterministic order OFFSET pages can overlap or skip rows
-        if (empty($base->orderBy) && empty($base->groupBy)) {
-            $base->orderBy(app($this->modelClass)->getKeyName());
+        $key = app($this->modelClass)->getKeyName();
+        $qualifiedKey = "{$this->tableReference()}.{$key}";
+
+        $ordersByKey = array_filter($base->orderBy, fn($order) => in_array($order[0] ?? null, [$key, $qualifiedKey], true));
+        $distinct = preg_grep('/^\s*distinct\b/i', $base->fields);
+
+        if (empty($base->groupBy) && $ordersByKey === [] && ($base->orderBy === [] || $distinct === [])) {
+            $base->orderBy($base->joins === [] ? $key : $qualifiedKey);
         }
 
         while ($remaining === null || $remaining > 0) {

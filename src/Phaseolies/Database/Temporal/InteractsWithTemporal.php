@@ -2,6 +2,7 @@
 
 namespace Phaseolies\Database\Temporal;
 
+use Phaseolies\Support\Contracts\Encryptable;
 use PDO;
 use Phaseolies\Database\Entity\Model;
 use Phaseolies\Database\Entity\Hooks\HookHandler;
@@ -207,6 +208,14 @@ trait InteractsWithTemporal
         foreach ($rows as $row) {
             $data  = json_decode($row['snapshot'], true) ?? [];
             $entry = new static($data);
+
+            foreach ($this instanceof Encryptable ? $this->getEncryptedProperties() : [] as $property) {
+                if (isset($data[$property])) {
+                    $data[$property] = encrypt($data[$property]);
+                    $entry->setAttribute($property, $data[$property]);
+                }
+            }
+
             $entry->setOriginalAttributes($data);
 
             // Attach metadata as virtual attributes (not in $creatable → safe)
@@ -344,7 +353,7 @@ trait InteractsWithTemporal
 
         // Compare against the instance's current state so save() persists only
         // the fields that actually change during the rewind/restore.
-        $rewound->setOriginalAttributes($this->getAttributes());
+        $rewound->setOriginalAttributes($this->getOriginalAttributes());
 
         return $rewound;
     }
@@ -425,7 +434,7 @@ trait InteractsWithTemporal
         }
         $snapshot = json_decode($row['snapshot'], true) ?? [];
         $restored = new static($snapshot);
-        $restored->setOriginalAttributes($this->getAttributes());
+        $restored->setOriginalAttributes($this->getOriginalAttributes());
         if (!$restored->save()) {
             return false;
         }

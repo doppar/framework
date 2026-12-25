@@ -147,35 +147,6 @@ trait CollectsRelations
     }
 
     /**
-     * Ensure foreign key is included in query selection
-     *
-     * @param self $query
-     * @param string $foreignKey
-     * @return void
-     */
-    protected function ensureForeignKeyInSelection($query, string $foreignKey): void
-    {
-        if ($query->fields !== ['*']) {
-            $hasKey = false;
-            foreach ($query->fields as $field) {
-                $plainField = str_replace(['`', '"'], '', $field);
-                if (strpos($plainField, '.') !== false) {
-                    $parts = explode('.', $plainField);
-                    $plainField = end($parts);
-                }
-                if ($plainField === $foreignKey) {
-                    $hasKey = true;
-                    break;
-                }
-            }
-
-            if (!$hasKey) {
-                $query->fields[] = $foreignKey;
-            }
-        }
-    }
-
-    /**
      * Ensure required keys are included in query selection
      *
      * @param self $query
@@ -207,7 +178,7 @@ trait CollectsRelations
             }
 
             if (!$hasKey) {
-                $query->fields[] = $key;
+                $query->fields[] = $query->joins === [] ? $key : "{$query->tableReference()}.{$key}";
             }
         }
     }

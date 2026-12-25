@@ -66,6 +66,7 @@ class BindTo extends Builder
         }
 
         $child->setAttribute($this->childKey, $value);
+        $this->forgetLoadedParents($child);
 
         return $child;
     }
@@ -81,8 +82,26 @@ class BindTo extends Builder
         $child = $this->childModel();
 
         $child->setAttribute($this->childKey, null);
+        $this->forgetLoadedParents($child);
 
         return $child;
+    }
+
+    /**
+     * Forget the relations already loaded through this foreign key
+     *
+     * @param Model $child
+     * @return void
+     */
+    private function forgetLoadedParents(Model $child): void
+    {
+        foreach (array_keys($child->getRelations()) as $name) {
+            $relation = method_exists($child, $name) ? $child->{$name}() : null;
+
+            if ($relation instanceof self && $relation->childKey === $this->childKey) {
+                $child->forget($name);
+            }
+        }
     }
 
     /**

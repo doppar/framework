@@ -5,15 +5,29 @@ namespace Phaseolies\Database\Entity\Query;
 trait InteractsWithTimeframe
 {
     /**
+     * The format that a date is compared in, per part of the column
+     *
+     * @var array<string, string>
+     */
+    protected const TIMEFRAME_FORMATS = [
+        'date' => 'Y-m-d',
+        'range' => 'Y-m-d',
+        'month' => 'n',
+        'year' => 'Y',
+        'day' => 'j',
+        'time' => 'H:i:s',
+    ];
+
+    /**
      * Add a where date clause to the query.
      *
      * @param string $column
      * @param mixed $operator
-     * @param string|null $value
+     * @param mixed $value
      * @param string $boolean
      * @return static
      */
-    public function whereDate(string $column, $operator, ?string $value = null, string $boolean = 'AND'): self
+    public function whereDate(string $column, $operator, mixed $value = null, string $boolean = 'AND'): self
     {
         $this->assertValidIdentifier($column);
 
@@ -22,14 +36,54 @@ trait InteractsWithTimeframe
             $operator = '=';
         }
 
-        $this->conditions[] = [
-            $boolean,
-            "DATE({$this->wrapColumn($column)})",
-            $operator,
-            $value
-        ];
+        return $this->addTimeframeCondition($boolean, $column, 'date', $operator, $value);
+    }
+
+    /**
+     * Compare a part of a date column with a value
+     *
+     * @param string $boolean
+     * @param string $column
+     * @param string $part
+     * @param mixed $operator
+     * @param mixed $value
+     * @return static
+     */
+    private function addTimeframeCondition(string $boolean, string $column, string $part, mixed $operator, mixed $value): self
+    {
+        if ($value instanceof \DateTimeInterface) {
+            $value = $value->format(self::TIMEFRAME_FORMATS[$part]);
+        }
+
+        $expression = $this->timeframeExpression($column, $part);
+        $not = $value === null ? $this->nullComparison($operator) : null;
+
+        $this->conditions[] = ($not === null
+            ? [$boolean, $expression, $operator, $value]
+            : [$boolean, $expression, $not ? 'IS NOT NULL' : 'IS NULL'])
+            + ['column' => $column, 'part' => $part];
 
         return $this;
+    }
+
+    /**
+     * Compile the SQL that takes a part of a date column
+     *
+     * @param string $column
+     * @param string $part
+     * @return string
+     */
+    protected function timeframeExpression(string $column, string $part): string
+    {
+        return match ($part) {
+            'date' => "DATE({$this->wrapColumn($column)})",
+            'range' => $this->date($column),
+            'month' => $this->month($column),
+            'year' => $this->year($column),
+            'day' => $this->day($column),
+            'time' => $this->time($column),
+            default => throw new \InvalidArgumentException("Unknown date part: {$part}"),
+        };
     }
 
     /**
@@ -37,10 +91,10 @@ trait InteractsWithTimeframe
      *
      * @param string $column
      * @param mixed $operator
-     * @param string|null $value
+     * @param mixed $value
      * @return static
      */
-    public function orWhereDate(string $column, $operator, ?string $value = null): self
+    public function orWhereDate(string $column, $operator, mixed $value = null): self
     {
         if (func_num_args() === 2) {
             $value = $operator;
@@ -55,11 +109,11 @@ trait InteractsWithTimeframe
      *
      * @param string $column
      * @param mixed $operator
-     * @param string|null $value
+     * @param mixed $value
      * @param string $boolean
      * @return static
      */
-    public function whereMonth(string $column, $operator, ?string $value = null, string $boolean = 'AND'): self
+    public function whereMonth(string $column, $operator, mixed $value = null, string $boolean = 'AND'): self
     {
         $this->assertValidIdentifier($column);
 
@@ -68,14 +122,7 @@ trait InteractsWithTimeframe
             $operator = '=';
         }
 
-        $this->conditions[] = [
-            $boolean,
-            $this->month($column),
-            $operator,
-            $value
-        ];
-
-        return $this;
+        return $this->addTimeframeCondition($boolean, $column, 'month', $operator, $value);
     }
 
     /**
@@ -83,10 +130,10 @@ trait InteractsWithTimeframe
      *
      * @param string $column
      * @param mixed $operator
-     * @param string|null $value
+     * @param mixed $value
      * @return static
      */
-    public function orWhereMonth(string $column, $operator, ?string $value = null): self
+    public function orWhereMonth(string $column, $operator, mixed $value = null): self
     {
         if (func_num_args() === 2) {
             $value = $operator;
@@ -101,11 +148,11 @@ trait InteractsWithTimeframe
      *
      * @param string $column
      * @param mixed $operator
-     * @param string|null $value
+     * @param mixed $value
      * @param string $boolean
      * @return static
      */
-    public function whereYear(string $column, $operator, ?string $value = null, string $boolean = 'AND'): self
+    public function whereYear(string $column, $operator, mixed $value = null, string $boolean = 'AND'): self
     {
         $this->assertValidIdentifier($column);
 
@@ -114,14 +161,7 @@ trait InteractsWithTimeframe
             $operator = '=';
         }
 
-        $this->conditions[] = [
-            $boolean,
-            $this->year($column),
-            $operator,
-            $value
-        ];
-
-        return $this;
+        return $this->addTimeframeCondition($boolean, $column, 'year', $operator, $value);
     }
 
     /**
@@ -129,10 +169,10 @@ trait InteractsWithTimeframe
      *
      * @param string $column
      * @param mixed $operator
-     * @param string|null $value
+     * @param mixed $value
      * @return static
      */
-    public function orWhereYear(string $column, $operator, ?string $value = null): self
+    public function orWhereYear(string $column, $operator, mixed $value = null): self
     {
         if (func_num_args() === 2) {
             $value = $operator;
@@ -147,11 +187,11 @@ trait InteractsWithTimeframe
      *
      * @param string $column
      * @param mixed $operator
-     * @param string|null $value
+     * @param mixed $value
      * @param string $boolean
      * @return static
      */
-    public function whereDay(string $column, $operator, ?string $value = null, string $boolean = 'AND'): self
+    public function whereDay(string $column, $operator, mixed $value = null, string $boolean = 'AND'): self
     {
         $this->assertValidIdentifier($column);
 
@@ -160,14 +200,7 @@ trait InteractsWithTimeframe
             $operator = '=';
         }
 
-        $this->conditions[] = [
-            $boolean,
-            $this->day($column),
-            $operator,
-            $value
-        ];
-
-        return $this;
+        return $this->addTimeframeCondition($boolean, $column, 'day', $operator, $value);
     }
 
     /**
@@ -175,10 +208,10 @@ trait InteractsWithTimeframe
      *
      * @param string $column
      * @param mixed $operator
-     * @param string|null $value
+     * @param mixed $value
      * @return static
      */
-    public function orWhereDay(string $column, $operator, ?string $value = null): self
+    public function orWhereDay(string $column, $operator, mixed $value = null): self
     {
         if (func_num_args() === 2) {
             $value = $operator;
@@ -193,11 +226,11 @@ trait InteractsWithTimeframe
      *
      * @param string $column
      * @param mixed $operator
-     * @param string|null $value
+     * @param mixed $value
      * @param string $boolean
      * @return static
      */
-    public function whereTime(string $column, $operator, ?string $value = null, string $boolean = 'AND'): self
+    public function whereTime(string $column, $operator, mixed $value = null, string $boolean = 'AND'): self
     {
         $this->assertValidIdentifier($column);
 
@@ -206,14 +239,7 @@ trait InteractsWithTimeframe
             $operator = '=';
         }
 
-        $this->conditions[] = [
-            $boolean,
-            $this->time($column),
-            $operator,
-            $value
-        ];
-
-        return $this;
+        return $this->addTimeframeCondition($boolean, $column, 'time', $operator, $value);
     }
 
     /**
@@ -221,10 +247,10 @@ trait InteractsWithTimeframe
      *
      * @param string $column
      * @param mixed $operator
-     * @param string|null $value
+     * @param mixed $value
      * @return static
      */
-    public function orWhereTime(string $column, $operator, ?string $value = null): self
+    public function orWhereTime(string $column, $operator, mixed $value = null): self
     {
         if (func_num_args() === 2) {
             $value = $operator;
@@ -286,7 +312,7 @@ trait InteractsWithTimeframe
      */
     public function whereLastMonth(string $column): self
     {
-        return $this->whereMonth($column, now()->subMonth()->month);
+        return $this->whereMonth($column, now()->startOfMonth()->subMonth()->month);
     }
 
     /**
@@ -328,11 +354,13 @@ trait InteractsWithTimeframe
 
         $this->conditions[] = [
             'AND',
-            $this->date($column),
+            $this->timeframeExpression($column, 'range'),
             'BETWEEN',
             $start,
             $end,
-            'AND'
+            'AND',
+            'column' => $column,
+            'part' => 'range'
         ];
 
         return $this;

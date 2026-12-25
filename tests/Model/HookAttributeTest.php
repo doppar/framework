@@ -253,8 +253,8 @@ class HookAttributeTest extends TestCase
 
         HookHandler::execute('before_created', $model);
 
-        $this->assertSame("9.999",      $model->price);
-        $this->assertSame('abc-123', $model->sku);
+        $this->assertSame(10.0, $model->price);
+        $this->assertSame('ABC-123', $model->sku);
     }
 
     public function testAfterDeletedAttributeHookFires(): void

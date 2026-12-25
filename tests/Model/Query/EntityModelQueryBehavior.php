@@ -1384,13 +1384,8 @@ abstract class EntityModelQueryTest extends ModelQueryDriverTestCase
         $this->assertEquals(125, $avg);
         $this->assertEquals(200.0, $max);
         $this->assertEquals(50.0, $min);
-        if (static::driverName() === 'pgsql') {
-            $this->assertEqualsWithDelta(64.5, (float) $stdDev, 0.1);
-            $this->assertEqualsWithDelta(4166.6667, (float) $variance, 0.0001);
-        } else {
-            $this->assertEqualsWithDelta(55.9, (float) $stdDev, 0.1);
-            $this->assertEqualsWithDelta(3125.0, (float) $variance, 0.0001);
-        }
+        $this->assertEqualsWithDelta(55.9, (float) $stdDev, 0.1);
+        $this->assertEqualsWithDelta(3125.0, (float) $variance, 0.0001);
     }
 
     public function testDistinct(): void

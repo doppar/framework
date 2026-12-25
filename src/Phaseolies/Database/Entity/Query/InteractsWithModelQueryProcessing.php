@@ -184,6 +184,7 @@ trait InteractsWithModelQueryProcessing
 
                 if ($response) {
                     $this->pruneNonColumnDirtyAttributes($this->getDirtyAttributes());
+                    $this->rememberTimestamps($dirtyAttributes);
 
                     if (! $this->hooksSuppressed) {
                         $this->fireAfterHooks('updated');
@@ -199,6 +200,16 @@ trait InteractsWithModelQueryProcessing
             }
 
             $givenKey = $this->attributes[$this->primaryKey] ?? null;
+
+            if ($givenKey === null && !array_key_exists($this->primaryKey, $this->originalAttributes)) {
+                if ($this->getDirtyAttributes() === []) {
+                    return true;
+                }
+
+                throw new \LogicException(
+                    'Cannot save ' . static::class . ": the row was read without its [{$this->primaryKey}] column."
+                );
+            }
 
             if (! $this->hooksSuppressed && $this->fireBeforeHooks('created') === false) {
                 return false;
@@ -220,14 +231,14 @@ trait InteractsWithModelQueryProcessing
 
             $id = $this->newQuery()->insert($attributes);
 
-            if (!$id) {
-                return false;
-            }
+            $this->rememberTimestamps($attributes);
 
             // Set the primary key before firing after_created hooks so
             // that hooks (e.g. Temporal snapshots) see a fully-formed
             // model via getKey() instead of null.
-            $this->attributes[$this->primaryKey] = $id;
+            if ($id) {
+                $this->attributes[$this->primaryKey] = $id;
+            }
 
             if (! $this->hooksSuppressed) {
                 $this->fireAfterHooks('created');
@@ -275,7 +286,42 @@ trait InteractsWithModelQueryProcessing
         if ($original === null && $current === null) return true;
         if ($original === null || $current === null) return false;
 
-        return (string)$original === (string)$current;
+        return $this->comparableValue($original) === $this->comparableValue($current);
+    }
+
+    /**
+     * Get the form in which an attribute value is compared
+     *
+     * @param mixed $value
+     * @return string
+     */
+    private function comparableValue(mixed $value): string
+    {
+        return match (true) {
+            is_bool($value) => $value ? '1' : '0',
+            $value instanceof \BackedEnum => (string) $value->value,
+            $value instanceof \UnitEnum => $value->name,
+            $value instanceof \Stringable, is_scalar($value) => (string) $value,
+            $value instanceof \DateTimeInterface => $value->format('Y-m-d H:i:s.u'),
+            default => serialize($value),
+        };
+    }
+
+    /**
+     * Keep the timestamps that were just written
+     *
+     * @param array $written
+     * @return void
+     */
+    private function rememberTimestamps(array $written): void
+    {
+        foreach (['created_at', 'updated_at'] as $column) {
+            if (isset($written[$column])) {
+                $this->attributes[$column] = $written[$column] instanceof \DateTimeInterface
+                    ? $written[$column]->format('Y-m-d H:i:s')
+                    : $written[$column];
+            }
+        }
     }
 
     /**
@@ -412,7 +458,7 @@ trait InteractsWithModelQueryProcessing
      */
     public static function createFromModel(Model $model): static
     {
-        return self::create($model->getAttributes());
+        return self::create($model->storedAttributes());
     }
 
     /**
@@ -552,6 +598,7 @@ trait InteractsWithModelQueryProcessing
 
             if ($result) {
                 $this->pruneNonColumnDirtyAttributes($this->getDirtyAttributes());
+                $this->rememberTimestamps($dirty);
                 if (! $this->hooksSuppressed) {
                     $this->fireAfterHooks('updated');
                     $this->firePropertyWatches($dirty);
@@ -625,31 +672,5 @@ trait InteractsWithModelQueryProcessing
         }
 
         return static::query()->$method(...$parameters);
-    }
-
-    /**
-     * Create a copy of the model instance without the primary key
-     *
-     * @param array|null $except
-     * @return static
-     */
-    public function fork(?array $except = null): static
-    {
-        $defaults = [$this->primaryKey];
-
-        $except = array_merge($defaults, (array) $except);
-
-        $attributes = array_diff_key($this->attributes, array_flip($except));
-
-        $replica = new static();
-        $replica->fill($attributes);
-
-        foreach ($this->relations as $key => $relation) {
-            $replica->setRelation($key, $relation);
-        }
-
-        $replica->originalAttributes = array_diff_key($this->originalAttributes, array_flip($except));
-
-        return $replica;
     }
 }

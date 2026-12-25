@@ -3,6 +3,7 @@
 namespace Phaseolies\Database\Entity;
 
 use Phaseolies\Support\Collection;
+use Phaseolies\Support\Contracts\Encryptable;
 use Phaseolies\Database\Entity\Query\InteractsWithModelQueryProcessing;
 use Phaseolies\Database\Entity\Hooks\HookHandler;
 use Phaseolies\Database\Entity\Casts\InteractsWithCasting;
@@ -537,6 +538,18 @@ abstract class Model implements Jsonable, \ArrayAccess, \JsonSerializable, \Stri
     }
 
     /**
+     * Whether the model's table has a column
+     *
+     * @internal
+     * @param string $column
+     * @return bool
+     */
+    public function hasTableColumn(string $column): bool
+    {
+        return in_array($column, $this->getTableColumnsForPersistence(), true);
+    }
+
+    /**
      * Reset cached table-column metadata.
      *
      * @param string|null $cacheKey
@@ -1045,7 +1058,7 @@ abstract class Model implements Jsonable, \ArrayAccess, \JsonSerializable, \Stri
     private function newRelationBuilder(string $builder, string $related): Builder
     {
         $relatedInstance = app($related);
-        $connection = $relatedInstance->connection;
+        $connection = $this->relatedConnection($relatedInstance);
 
         $relation = new $builder(
             Database::getPdoInstance($connection),
@@ -1055,7 +1068,7 @@ abstract class Model implements Jsonable, \ArrayAccess, \JsonSerializable, \Stri
             $connection
         );
 
-        $source = $related::query();
+        $source = $related::query($connection);
 
         foreach (self::builderProperties() as $property) {
             if ($property->isInitialized($source)) {
@@ -1064,6 +1077,19 @@ abstract class Model implements Jsonable, \ArrayAccess, \JsonSerializable, \Stri
         }
 
         return $relation;
+    }
+
+    /**
+     * Get the connection to read a related model on.
+     *
+     * @param Model $related
+     * @return string|null
+     */
+    private function relatedConnection(Model $related): ?string
+    {
+        $declared = (new \ReflectionProperty($this, 'connection'))->getDefaultValue();
+
+        return $related->connection === $declared ? $this->connection : $related->connection;
     }
 
     /**
@@ -1233,7 +1259,7 @@ abstract class Model implements Jsonable, \ArrayAccess, \JsonSerializable, \Stri
             return $this->resolveComputed($name);
         }
 
-        if (method_exists($this, $name)) {
+        if (method_exists($this, $name) && (new \ReflectionMethod($this, $name))->class !== self::class) {
             $relation = $this->$name();
 
             if ($relation instanceof Builder) {
@@ -1256,46 +1282,9 @@ abstract class Model implements Jsonable, \ArrayAccess, \JsonSerializable, \Stri
                         return $results;
 
                     case 'bindToMany':
-                        $relatedModel = app($this->getLastRelatedModel());
-                        $relatedModelClass = get_class($relatedModel);
-                        $pivotColumns = app('db')->getTableColumns($this->getLastPivotTable());
-                        $pivotTable = $this->getLastPivotTable();
-                        $pivotSelects = array_map(function ($column) use ($pivotTable) {
-                            return "{$pivotTable}.{$column} as pivot_{$column}";
-                        }, $pivotColumns);
+                        $this->newQuery()->embed($name)->loadOnto([$this]);
 
-                        $query = $relatedModel->query()
-                            ->select(array_merge(
-                                ["{$relatedModel->getTable()}.*"],
-                                $pivotSelects
-                            ))
-                            ->join(
-                                $this->getLastPivotTable(),
-                                "{$this->getLastPivotTable()}.{$this->getLastRelatedKey()}",
-                                '=',
-                                "{$relatedModel->getTable()}.{$relatedModel->getKeyName()}"
-                            )
-                            ->where("{$this->getLastPivotTable()}.{$this->getLastForeignKey()}", '=', $this->getKey());
-
-                        $results = $query->get();
-                        $grouped = [];
-                        foreach ($results as $result) {
-                            $pivot = [];
-                            foreach ($pivotColumns as $column) {
-                                $pivot[$column] = $result["pivot_{$column}"];
-                                unset($result["pivot_{$column}"]);
-                            }
-                            $pivotObj = (object) $pivot;
-                            $result->pivot = $pivotObj;
-                            $grouped[$pivot[$this->getLastForeignKey()]][] = $result;
-                        }
-
-                        $this->setRelation(
-                            $name,
-                            new Collection($relatedModelClass, $grouped[$this->getKey()] ?? [])
-                        );
-
-                        return $results;
+                        return $this->relations[$name];
                 }
             }
 
@@ -1303,6 +1292,28 @@ abstract class Model implements Jsonable, \ArrayAccess, \JsonSerializable, \Stri
         }
 
         return null;
+    }
+
+    /**
+     * Whether an attribute, relation or computed property holds a value
+     *
+     * @param string $name
+     * @return bool
+     */
+    public function __isset($name): bool
+    {
+        return $this->__get($name) !== null;
+    }
+
+    /**
+     * Remove an attribute or a loaded relation from the model
+     *
+     * @param string $name
+     * @return void
+     */
+    public function __unset($name): void
+    {
+        unset($this->attributes[$name], $this->relations[$name]);
     }
 
     /**
@@ -1377,7 +1388,7 @@ abstract class Model implements Jsonable, \ArrayAccess, \JsonSerializable, \Stri
             } elseif ($relation instanceof Collection) {
                 $attributes[$key] = $relation->map(function ($item) {
                     $result = $item instanceof Model ? $this->serializeRelatedModel($item) : (array)$item;
-                    if (isset($item->pivot)) {
+                    if (!$item instanceof Model && isset($item->pivot)) {
                         $result['pivot'] = (array)$item->pivot;
                     }
                     return $result;
@@ -1411,6 +1422,10 @@ abstract class Model implements Jsonable, \ArrayAccess, \JsonSerializable, \Stri
             foreach ($extra as $key => $value) {
                 $this->$key = $value;
             }
+
+            foreach ([$column, ...array_keys($extra)] as $written) {
+                $this->originalAttributes[$written] = $this->attributes[$written];
+            }
         }
 
         return $result;
@@ -1437,6 +1452,10 @@ abstract class Model implements Jsonable, \ArrayAccess, \JsonSerializable, \Stri
             foreach ($extra as $key => $value) {
                 $this->$key = $value;
             }
+
+            foreach ([$column, ...array_keys($extra)] as $written) {
+                $this->originalAttributes[$written] = $this->attributes[$written];
+            }
         }
 
         return $result;
@@ -1451,6 +1470,19 @@ abstract class Model implements Jsonable, \ArrayAccess, \JsonSerializable, \Stri
      */
     public function __call($method, $parameters)
     {
+        if ($method === 'load') {
+            $this->newQuery()->load(...$parameters)->loadOnto([$this]);
+
+            return $this;
+        }
+
+        if ($method === 'fresh') {
+            return $this->newQuery()
+                ->withoutSoftDeleteScope()
+                ->where($this->getKeyName(), '=', $this->getStoredKey())
+                ->fresh(...$parameters);
+        }
+
         // withoutHook() skips hooks for the next write on this instance only
         // and returns the instance, so $model->withoutHook()->save() is safe.
         if ($method === 'withoutHook') {
@@ -1460,5 +1492,65 @@ abstract class Model implements Jsonable, \ArrayAccess, \JsonSerializable, \Stri
         }
 
         return static::query($this->connection)->$method(...$parameters);
+    }
+
+    /**
+     * Create a copy of the model instance without the primary key
+     *
+     * @param array|null $except
+     * @return static
+     */
+    public function fork(?array $except = null): static
+    {
+        $defaults = [$this->primaryKey];
+
+        $except = array_merge($defaults, (array) $except);
+
+        $attributes = array_diff_key($this->storedAttributes(), array_flip($except));
+
+        $replica = new static();
+        $replica->fill($attributes);
+
+        foreach ($this->relations as $key => $relation) {
+            $replica->setRelation($key, $relation);
+        }
+
+        $replica->originalAttributes = array_diff_key($this->originalAttributes, array_flip($except));
+        $replica->originalAttributes[$this->primaryKey] = null;
+
+        return $replica;
+    }
+
+    /**
+     * Get the attributes with the unchanged encrypted ones as the database stores them
+     *
+     * @return array
+     */
+    public function storedAttributes(): array
+    {
+        if (!$this instanceof Encryptable) {
+            return $this->attributes;
+        }
+
+        $columns = array_values(array_diff(
+            array_intersect($this->getEncryptedProperties(), array_keys($this->attributes)),
+            array_keys($this->getDirtyAttributes())
+        ));
+        $key = $this->getKey();
+
+        if ($columns === [] || $key === null) {
+            return $this->attributes;
+        }
+
+        $stored = $this->newQuery()
+            ->withoutSoftDeleteScope()
+            ->withoutEncryption()
+            ->select($columns)
+            ->where($this->primaryKey, $key)
+            ->first();
+
+        return $stored === null
+            ? $this->attributes
+            : array_replace($this->attributes, array_intersect_key($stored->getAttributes(), array_flip($columns)));
     }
 }

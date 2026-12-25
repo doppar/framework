@@ -203,25 +203,6 @@ trait InteractsWithSoftDeleteScope
     }
 
     /**
-     * Build the default soft delete constraint for a related model used
-     * inside a hand-written subquery, as an " AND ..." fragment.
-     *
-     * @param string $modelClass
-     * @param string $table
-     * @return string
-     */
-    protected function relatedSoftDeleteClause(string $modelClass, string $table): string
-    {
-        $column = SoftDeleteManager::column($modelClass);
-
-        if ($column === null) {
-            return '';
-        }
-
-        return ' AND ' . $this->quoteIdentifier("{$table}.{$column}") . ' IS NULL';
-    }
-
-    /**
      * Build the WHERE clause, appending the soft delete constraint to
      * the user's conditions.
      *

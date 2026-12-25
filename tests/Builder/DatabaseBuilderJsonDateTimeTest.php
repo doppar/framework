@@ -61,9 +61,8 @@ class DatabaseBuilderJsonDateTimeTest extends TestCase
         $this->setBuilderDriver('pgsql');
         $builder = $this->createBuilder();
         [$expr, $bindings] = $builder->jsonContains('meta', '$.profile.status', 'active');
-        // Intermediate keys use -> (jsonb); only the last uses ->> (text).
-        $this->assertSame('meta::jsonb -> CAST(? AS text) ->> CAST(? AS text) = ?', $expr);
-        $this->assertSame(['profile', 'status', 'active'], $bindings);
+        $this->assertSame('(meta::jsonb -> CAST(? AS text) -> CAST(? AS text)) @> CAST(? AS jsonb)', $expr);
+        $this->assertSame(['profile', 'status', '"active"'], $bindings);
     }
 
     public function testJsonContainsSQLite()
@@ -71,8 +70,11 @@ class DatabaseBuilderJsonDateTimeTest extends TestCase
         $this->setBuilderDriver('sqlite');
         $builder = $this->createBuilder();
         [$expr, $bindings] = $builder->jsonContains('meta', '$.enabled', true);
-        $this->assertSame('json_extract(meta, ?) = ?', $expr);
-        $this->assertSame(['$.enabled', 1], $bindings);
+        $this->assertSame(
+            "(json_type(meta, ?) <> 'object' AND EXISTS (SELECT 1 FROM json_each(meta, ?) WHERE type = ?))",
+            $expr
+        );
+        $this->assertSame(['$.enabled', '$.enabled', 'true'], $bindings);
     }
 
     public function testDateTimeHelpersPerDriver()
