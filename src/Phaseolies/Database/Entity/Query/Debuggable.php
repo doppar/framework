@@ -114,6 +114,7 @@ trait Debuggable
             'limit' => $this->limit,
             'offset' => $this->offset,
             'joins' => $this->joins,
+            'union' => $this->unions,
             'eager_load' => $this->eagerLoad,
         ];
     }

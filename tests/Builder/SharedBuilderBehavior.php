@@ -450,6 +450,118 @@ abstract class SharedBuilderDriverTestCase extends ModelQueryDriverTestCase
     }
 
     #[DataProvider('builders')]
+    public function testUnionCombinesTheRowsOfQueries(string $builder): void
+    {
+        $items = fn() => $this->items($builder);
+        $low = fn() => $items()->where('score', '<', 30);
+        $x = fn() => $items()->where('grp', 'x');
+
+        $this->assertSame(['ann', 'bob', 'eve'], $this->names($low()->union($x())->orderBy('id')));
+        $this->assertSame(['ann', 'ann', 'bob', 'eve'], $this->names($low()->unionAll($x())->orderBy('id')));
+        $this->assertSame(['ann', 'bob', 'cid', 'eve'], $this->names(
+            $low()->union($x())->union($items()->where('name', 'cid'))->orderBy('id')
+        ));
+        $this->assertSame(['ann', 'bob', 'eve'], $this->names($low()->unionAll($x())->union($x())->orderBy('id')));
+        $this->assertSame(['ann', 'ann', 'ann', 'bob', 'eve', 'eve'], $this->names(
+            $low()->union($x())->unionAll($x())->unionAll($low()->where('name', 'ann'))->orderBy('id')
+        ));
+        $this->assertSame(['ann', 'ann', 'eve', 'eve'], $this->names(($query = $x())->unionAll($query)->orderBy('id')));
+
+        $stamped = new QueryBuilder($this->pdo, self::STAMPED);
+        $this->assertSame(['ann', 'old'], $this->names(
+            $items()->select('name', 'grp')->where('name', 'ann')->union($stamped->select('label', 'code'))->orderBy('name')
+        ));
+    }
+
+    #[DataProvider('builders')]
+    public function testEveryQueryOfAUnionKeepsItsOwnClauses(string $builder): void
+    {
+        $items = fn() => $this->items($builder);
+        $top = fn() => $items()->orderBy('score', 'DESC')->limit(1);
+
+        $this->assertSame(['ann', 'eve'], $this->names($items()->orderBy('score')->limit(1)->union($top())->orderBy('id')));
+        $this->assertSame(['bob', 'eve'], $this->names($items()->orderBy('id')->offset(1)->limit(1)->unionAll($top())->orderBy('id')));
+        $this->assertSame(['ann', 'eve'], $this->names(
+            $items()->union($items())->orderBy('id')->limit(1)->union($top())->orderBy('id')
+        ));
+        $this->assertSame(['ann', 'cid'], $this->names(
+            $items()->where('name', 'cid')->union($items()->where('name', 'ann')->union($items()->where('name', 'cid')))->orderBy('id')
+        ));
+
+        $later = $items()->where('name', 'bob');
+        $query = $items()->where('name', 'ann')->union($later);
+        $copy = (clone $query)->union($items()->where('name', 'cid'));
+        $later->where('id', 0);
+        $this->assertSame(['ann', 'bob'], $this->names($query->orderBy('id')));
+        $this->assertSame(['ann', 'bob', 'cid'], $this->names($copy->orderBy('id')));
+    }
+
+    #[DataProvider('builders')]
+    public function testClausesAfterAUnionApplyToAllOfItsRows(string $builder): void
+    {
+        $query = fn() => $this->items($builder)->whereRaw('score < ?', [30])->unionAll($this->items($builder)->where('grp', 'x'));
+
+        $this->assertSame(['bob', 'eve'], $this->names($query()->where('score', '>', 10)->orderBy('id')));
+        $this->assertSame(['bob', 'eve'], $this->names($query()->whereIn('name', ['bob', 'eve'])->orderBy(self::ITEMS . '.id')));
+        $this->assertSame(['ann', 'bob'], $this->names($query()->orderByRaw('score * ?', [1])->offset(1)->limit(2)));
+        $this->assertSame(['eve'], $this->names($query()->select('name')->orderBy('score', 'DESC')->limit(1)));
+        $this->assertSame(4, $query()->count());
+        $this->assertSame(90.0, $query()->sum('score'));
+        $this->assertSame(50.0, $query()->max('score'));
+        $this->assertTrue($query()->exists());
+        $this->assertFalse($query()->where('score', '>', 50)->exists());
+        $this->assertSame('eve', $query()->orderBy('score', 'DESC')->first()['name']);
+        $this->assertSame(4, (int) $query()->orderBy('id')->paginate(3)['total']);
+        $this->assertCount(3, $query()->orderBy('id')->browse(3)['data']);
+        $this->assertSame(['ann', 'bob', 'eve'], $query()->distinct('name')->sort()->values()->all());
+        $this->assertSame([['x', 3], [null, 1]], array_map(
+            fn($row) => [$row['grp'], (int) $row['total']],
+            $query()->selectRaw('grp, COUNT(*) as total')->groupBy('grp')->orderBy('total', 'DESC')->get()->all()
+        ));
+        $this->assertSame(['x'], $this->groupNames($query()->groupBy('grp')->havingRaw('COUNT(*) > ?', [1])));
+        $this->assertSame(['id', 'name', 'score'], array_keys((array) $this->pdo->query(
+            $this->items($builder)->union($this->items($builder))->omit('grp')->toSql()
+        )->fetch(\PDO::FETCH_ASSOC)));
+        $this->assertSame(['ann', 'bob', 'cid', 'eve'], $this->names(
+            $this->items($builder)->whereIn('id', $query()->select('id'))->orWhere('name', 'cid')->orderBy('id')
+        ));
+        $this->assertSame(['ann', 'cid'], $this->names($this->items($builder)->whereIn('id', $this->items($builder)
+            ->select('id')->where('name', 'ann')->union($this->items($builder)->select('id')->where('name', 'cid')))->orderBy('id')));
+        $this->assertSame(['ann'], $this->names(
+            $query()->union($this->items($builder))->join(self::LINKS . ' as l', fn($join) => $join->on('l.code', '!=', 'name')->where('l.label', 'kept'))
+                ->select('name')->where('name', 'ann')
+        ));
+        $this->assertSame(['ann', 'bob', 'cid', 'dee', 'eve'], $this->names($query()->reset()->orderBy('id')));
+    }
+
+    #[DataProvider('builders')]
+    public function testAUnionCannotBeWrittenOrLocked(string $builder): void
+    {
+        $calls = [
+            fn($query) => $query->update(['score' => 0]),
+            fn($query) => $query->delete(),
+            fn($query) => $query->increment('score'),
+            fn($query) => $query->hold()->get(),
+        ];
+
+        foreach ($calls as $index => $call) {
+            try {
+                $call($this->items($builder)->union($this->items($builder)));
+                $this->fail("Call {$index} accepted a union.");
+            } catch (\LogicException $e) {
+                $this->assertStringContainsString('union', $e->getMessage());
+            }
+        }
+
+        $this->assertSame(150, array_sum($this->scores()));
+
+        $this->pdo->beginTransaction();
+        $locked = $this->items($builder)->where('name', 'ann')->hold()->unionAll($this->items($builder)->where('name', 'bob')->freeze());
+        $this->assertSame(['ann', 'bob'], $this->names($locked->orderBy('id')));
+        $this->pdo->rollBack();
+    }
+
+    #[DataProvider('builders')]
     public function testHavingFiltersGroupsByAlias(string $builder): void
     {
         $query = fn() => $this->items($builder)->selectRaw('grp, COUNT(*) as total, SUM(score) as points')->groupBy('grp')->orderBy('grp');
@@ -942,6 +1054,7 @@ abstract class SharedBuilderDriverTestCase extends ModelQueryDriverTestCase
             fn($q) => $q->join(self::LINKS, 'name', '=', 'code', 'left')->groupBy('grp')->newest('id')->oldest('name'),
             fn($q) => $q->leftJoin(self::LINKS, fn($join) => $join->on('name', 'code')->where('label', 'a'))->crossJoin(self::STAMPED),
             fn($q) => $q->select('grp', 'score')->groupBy('grp', 'score')->groupBy(['name']),
+            fn($q) => $q->where('id', 1)->union((clone $q)->orderBy('id')->limit(2))->unionAll(clone $q)->where('score', '>', 1)->limit(3),
             fn($q) => $q->omit('grp')->whereName('ann')->whereScore('>', 1)->whereGrp(null)->limit(3)->offset(2),
             fn($q) => $q->whereLike('name', 'a')->orWhereLike('name', 'B', true)->hold(),
             fn($q) => $q->selectRaw('grp, COUNT(*) as total')->groupBy('grp')->having('total', '>', 1)->havingRaw('MAX(score) < ?', [9], 'OR'),

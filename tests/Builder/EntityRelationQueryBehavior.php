@@ -523,6 +523,79 @@ abstract class EntityRelationQueryDriverTestCase extends ModelQueryDriverTestCas
         ));
     }
 
+    public function testAUnionOfModelsKeepsTheirScopes(): void
+    {
+        $tags = fn() => RelationQueryTag::query();
+
+        $this->assertSame(1, $tags()->where('name', 'old')->union($tags()->where('name', 'old'))->withTrashed()->count()
+            + $tags()->withTrashed()->where('name', 'old')->union($tags()->where('name', 'old'))->count());
+        $this->assertSame(['old'], $this->names($tags()->withTrashed()->union($tags())->onlyTrashed()));
+        $this->assertSame(['old', 'red'], array_values(array_unique($this->names(
+            $tags()->withTrashed()->union($tags())->onlyTrashed()->union($tags()->where('name', 'red'))->orderBy('name')
+        ))));
+
+        $posts = RelationQueryUser::find(1)->posts()->union(RelationQueryUser::find(2)->posts());
+        $this->assertSame(['p1', 'p2', 'p3', 'p4'], $this->column($posts->orderBy('title')->get(), 'title'));
+    }
+
+    public function testRelationsWorkOnTheModelsOfAUnion(): void
+    {
+        $users = fn() => RelationQueryUser::query()->where('name', 'ann')->union(RelationQueryUser::query()->where('name', 'dee'));
+
+        $loaded = $users()->embed('posts')->embedCount('posts')->orderBy('id')->get();
+        $this->assertSame([3, 0], $this->column($loaded, 'posts_count'));
+        $this->assertCount(3, $loaded[0]->posts);
+        $this->assertCount(3, RelationQueryUser::query()->embed('posts')->where('name', 'ann')->union($users())->orderBy('id')->first()->posts);
+        $this->assertSame(['ann'], $this->names($users()->present('posts')));
+        $this->assertSame(['dee'], $this->names($users()->absent('posts')));
+        $this->assertSame(['ann'], $this->names($users()->whereExists(
+            RelationQueryPost::query()->union(RelationQueryPost::query())->whereColumn('dpr_rel_posts.user_id', 'dpr_rel_users.id')
+        )));
+
+        $seen = [];
+        $users()->chunk(1, function ($models) use (&$seen) {
+            array_push($seen, ...$this->column($models, 'name'));
+        });
+        $users()->chunkById(1, function ($models) use (&$seen) {
+            array_push($seen, ...$this->column($models, 'name'));
+        });
+        $this->assertSame(['ann', 'dee', 'ann', 'dee'], $seen);
+        $this->assertSame('dee', $users()->cursorPaginate(1, 'id', 'desc')['data'][0]->name);
+    }
+
+    public function testAUnionIsRefusedWhereItCannotBeApplied(): void
+    {
+        $union = fn($query) => $query->union(RelationQueryPost::query());
+        $calls = [
+            fn() => RelationQueryUser::query()->embed('posts', $union)->get(),
+            fn() => RelationQueryUser::query()->embedCount('posts', $union)->get(),
+            fn() => RelationQueryUser::query()->present('posts', $union)->get(),
+            fn() => RelationQueryUser::query()->present('staff.posts', $union)->get(),
+            fn() => RelationQueryUser::query()->union(RelationQueryUser::query())->withHooks()->update(['team' => 'z']),
+            fn() => RelationQueryUser::query()->union(RelationQueryUser::query())->withHooks()->delete(),
+            fn() => RelationQueryTag::query()->union(RelationQueryTag::query())->restore(),
+        ];
+
+        foreach ($calls as $index => $call) {
+            try {
+                $call();
+                $this->fail("Call {$index} accepted a union.");
+            } catch (\LogicException $e) {
+                $this->assertStringContainsString('union()', $e->getMessage());
+            }
+        }
+    }
+
+    public function testAGroupedUnionShowsAValueOfEveryType(): void
+    {
+        $links = fn() => (new QueryBuilder($this->pdo, 'dpr_rel_user_tag'));
+        $links()->where('user_id', 1)->update(['active' => true]);
+        $rows = $links()->unionAll($links())->groupBy('user_id')->orderBy('user_id')->get()->all();
+
+        $this->assertTrue((bool) $rows[0]['active']);
+        $this->assertSame(1, (int) $rows[0]['user_id']);
+    }
+
     public function testAColumnCanBeComparedWithASubquery(): void
     {
         $live = RelationQueryPost::query()->select('user_id')->where('live', 1);
@@ -636,6 +709,7 @@ abstract class EntityRelationQueryDriverTestCase extends ModelQueryDriverTestCas
             'relation' => fn() => RelationQueryUser::query()->present('staff', fn($query) => $query->present('posts')),
             'nested relation' => fn() => RelationQueryUser::query()->absent('posts.comments'),
             'exists' => fn() => RelationQueryUser::query()->whereExists(RelationQueryPost::query()),
+            'union' => fn() => RelationQueryUser::query()->present('posts')->union(RelationQueryUser::query()),
             'in' => fn() => RelationQueryUser::query()->whereIn('id', RelationQueryPost::query()->select('user_id')),
         ];
         gc_disable();

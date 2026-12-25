@@ -144,7 +144,14 @@ trait InteractsWithSubqueries
      */
     private function addInSubqueryCondition(string $boolean, string $column, BaseBuilder $query, string $operator): self
     {
-        if (count($query->fields) !== 1 || str_ends_with(trim((string) reset($query->fields)), '*')) {
+        $fields = $query->fields;
+
+        for ($source = $query; $fields === ['*'] && $source->unions !== [];) {
+            $source = $source->unions[0]['query'];
+            $fields = $source->fields;
+        }
+
+        if (count($fields) !== 1 || str_ends_with(trim((string) reset($fields)), '*')) {
             throw new \InvalidArgumentException(
                 "The subquery compared with \"{$column}\" must select exactly one column. Use select() to choose it."
             );
