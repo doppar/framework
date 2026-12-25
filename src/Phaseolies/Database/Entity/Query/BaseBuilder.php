@@ -14,6 +14,7 @@ abstract class BaseBuilder
     use InteractsWithAggregateFucntion;
     use InteractsWithConditionBinding;
     use InteractsWithCursorPagination;
+    use InteractsWithHaving;
     use InteractsWithRowLocks;
 
     /**
@@ -245,13 +246,14 @@ abstract class BaseBuilder
     }
 
     /**
-     * Remove the grouping from the query, along with its bindings
+     * Remove the grouping from the query, along with its conditions and bindings
      *
      * @return static
      */
     protected function withoutGrouping(): static
     {
         $this->groupBy = [];
+        $this->having = [];
         $this->conditions = array_values(array_filter(
             $this->conditions,
             fn($condition) => ($condition['type'] ?? null) !== 'RAW_GROUP_BY'
@@ -348,6 +350,8 @@ abstract class BaseBuilder
             $sql .= ' GROUP BY ' . implode(', ', $this->wrapColumns($this->groupBy));
         }
 
+        $sql .= $this->compileHaving();
+
         if (!empty($this->orderBy)) {
             $sql .= $this->compileOrderBy();
         }
@@ -410,7 +414,7 @@ abstract class BaseBuilder
      *
      * @return array<int, string>
      */
-    private function compileGroupedFields(): array
+    protected function compileGroupedFields(): array
     {
         $compiled = [];
         $types = [];
@@ -428,26 +432,37 @@ abstract class BaseBuilder
             }
 
             $segments = explode('.', $expression);
-            $column = array_pop($segments);
-            $wrapped = $this->wrapColumn($expression);
-            $type = null;
-
-            if ($this->getDriver() === 'pgsql') {
-                $table = $this->tableNamed(implode('.', $segments));
-                $types[$table] ??= $this->columnTypesWithoutMax($table);
-                $type = $types[$table][$column] ?? null;
-            }
-
-            $value = match ($type) {
-                null => "MAX({$wrapped})",
-                'boolean' => "BOOL_OR({$wrapped})",
-                default => "(ARRAY_AGG({$wrapped}))[1]",
-            };
-
-            $compiled[] = $value . ' AS ' . $this->wrapColumn($alias ?? $column);
+            $compiled[] = $this->valueOfGroup($expression, $types) . ' AS ' . $this->wrapColumn($alias ?? end($segments));
         }
 
         return $compiled;
+    }
+
+    /**
+     * Get the SQL for the one value a group shows of a column it is not grouped by
+     *
+     * @param string $expression
+     * @param array<string, array<string, string>> $types
+     * @return string
+     */
+    protected function valueOfGroup(string $expression, array &$types = []): string
+    {
+        $segments = explode('.', $expression);
+        $column = array_pop($segments);
+        $wrapped = $this->wrapColumn($expression);
+        $type = null;
+
+        if ($this->getDriver() === 'pgsql') {
+            $table = $this->tableNamed(implode('.', $segments));
+            $types[$table] ??= $this->columnTypesWithoutMax($table);
+            $type = $types[$table][$column] ?? null;
+        }
+
+        return match ($type) {
+            null => "MAX({$wrapped})",
+            'boolean' => "BOOL_OR({$wrapped})",
+            default => "(ARRAY_AGG({$wrapped}))[1]",
+        };
     }
 
     /**
@@ -504,7 +519,7 @@ abstract class BaseBuilder
      * @param string $field
      * @return array{0: string, 1: string|null}
      */
-    private function splitAlias(string $field): array
+    protected function splitAlias(string $field): array
     {
         return preg_match('/^(.+?)\s+as\s+[`"]?(\w+)[`"]?$/is', trim($field), $matches)
             ? [$matches[1], $matches[2]]
@@ -517,7 +532,7 @@ abstract class BaseBuilder
      * @param string $column
      * @return bool
      */
-    private function isGroupedBy(string $column): bool
+    protected function isGroupedBy(string $column): bool
     {
         $prefix = $this->tableReference() . '.';
         $plain = fn(string $name) => str_starts_with($name, $prefix) ? substr($name, strlen($prefix)) : $name;
@@ -830,14 +845,16 @@ abstract class BaseBuilder
         $query->offset = null;
         $query->lockBeforeAggregate();
 
-        if (empty($query->groupBy)) {
+        if (empty($query->groupBy) && $query->having === []) {
             $column = $column === '*' ? '*' : $this->quoteIdentifier($column);
             $result = $query->select(["COUNT($column) as aggregate"])->first();
 
             return (int) ($result->aggregate ?? 0);
         }
 
-        $query->fields = $query->fieldsBehindGroupedAliases() ?: ['COUNT(*)'];
+        if (!empty($query->groupBy)) {
+            $query->fields = $query->fieldsBehindGroupedAliases() ?: ['COUNT(*)'];
+        }
 
         try {
             $stmt = $query->pdo->prepare("SELECT COUNT(*) as aggregate FROM ({$query->toSql()}) as count_subquery");
@@ -852,15 +869,15 @@ abstract class BaseBuilder
     }
 
     /**
-     * Get the selected fields whose alias the query is grouped by
+     * Get the selected fields whose alias the query is grouped or filtered by
      *
      * @return array<int, string>
      */
-    private function fieldsBehindGroupedAliases(): array
+    protected function fieldsBehindGroupedAliases(): array
     {
         preg_match_all('/\w+/', implode(' ', $this->groupBy), $words);
 
-        $names = array_diff($words[0], ['']);
+        $names = array_unique([...$words[0], ...$this->namesInHaving($this->having)]);
 
         return $names === [] ? [] : array_values(array_filter(
             $this->fields,
@@ -1414,10 +1431,12 @@ abstract class BaseBuilder
      * @param string|null $set
      * @param array $setBindings
      * @return PDOStatement
-     * @throws PDOException
+     * @throws PDOException|\LogicException
      */
     protected function runWrite(?string $set = null, array $setBindings = []): PDOStatement
     {
+        $this->assertWithoutHaving('update or delete rows');
+
         try {
             [$sql, $bindings] = $this->compileWrite($set, $setBindings);
 
@@ -1586,6 +1605,8 @@ abstract class BaseBuilder
         if (!in_array($column, $this->getTableColumns())) {
             throw new \InvalidArgumentException("Column {$column} does not exist in table {$this->table}");
         }
+
+        $this->assertWithoutHaving('read the distinct() values of a query');
 
         $query = clone $this;
         $query->fields = ["DISTINCT {$this->wrapColumn("{$this->tableReference()}.{$column}")}"];
@@ -1911,6 +1932,7 @@ abstract class BaseBuilder
         $this->conditions = [];
         $this->orderBy = [];
         $this->groupBy = [];
+        $this->having = [];
         $this->limit = null;
         $this->offset = null;
         $this->lock = null;

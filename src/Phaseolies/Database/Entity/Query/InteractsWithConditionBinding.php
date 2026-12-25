@@ -206,13 +206,30 @@ trait InteractsWithConditionBinding
     {
         [, $bindings] = $this->buildWhereClause();
 
+        return [
+            ...$bindings,
+            ...$this->getGroupBindings(),
+            ...$this->getHavingBindings(),
+            ...$this->getOrderBindings(),
+        ];
+    }
+
+    /**
+     * Get the bindings of the GROUP BY clause
+     *
+     * @return array
+     */
+    protected function getGroupBindings(): array
+    {
+        $bindings = [];
+
         foreach ($this->conditions as $condition) {
-            if (isset($condition['type']) && $condition['type'] === 'RAW_GROUP_BY') {
+            if (($condition['type'] ?? null) === 'RAW_GROUP_BY') {
                 array_push($bindings, ...array_values($condition['bindings'] ?? []));
             }
         }
 
-        return [...$bindings, ...$this->getOrderBindings()];
+        return $bindings;
     }
 
     /**
@@ -306,28 +323,56 @@ trait InteractsWithConditionBinding
         }
 
         $bindings = array_values($bindings);
-        $escape = $this->getDriver() === 'mysql' ? '\\\\.|' : '';
-        $quoted = fn(string $quote) => "{$quote}(?:{$escape}{$quote}{$quote}|[^{$quote}" . ($escape === '' ? '' : '\\\\') . "])*{$quote}";
-        $pattern = '/' . $quoted("'") . '|' . $quoted('"') . '|`(?:``|[^`])*`|\?\?|\?/s';
-        $position = 0;
+        $replaced = 0;
 
-        $sql = preg_replace_callback($pattern, function (array $match) use ($bindings, &$position): string {
-            if ($match[0] !== '?') {
-                return $match[0];
-            }
-
+        $sql = $this->replacePlaceholders($expression, function (int $position) use ($bindings, &$replaced): string {
             if (!array_key_exists($position, $bindings)) {
                 throw new \InvalidArgumentException('The raw expression has more placeholders than bindings.');
             }
 
-            return $this->quoteRawValue($bindings[$position++]);
-        }, $expression);
+            $replaced++;
 
-        if ($position !== count($bindings)) {
+            return $this->quoteRawValue($bindings[$position]);
+        });
+
+        if ($replaced !== count($bindings)) {
             throw new \InvalidArgumentException('The raw expression has fewer placeholders than bindings.');
         }
 
         return $sql;
+    }
+
+    /**
+     * Replace each ? placeholder of a raw expression, leaving quoted text alone
+     *
+     * @param string $expression
+     * @param \Closure(int): string $replace
+     * @return string
+     */
+    protected function replacePlaceholders(string $expression, \Closure $replace): string
+    {
+        $position = 0;
+
+        return preg_replace_callback(
+            "/{$this->quotedSqlPattern()}|\?\?|\?/s",
+            function (array $match) use ($replace, &$position): string {
+                return $match[0] === '?' ? $replace($position++) : $match[0];
+            },
+            $expression
+        );
+    }
+
+    /**
+     * Get the regular expression that matches quoted text and names in SQL
+     *
+     * @return string
+     */
+    protected function quotedSqlPattern(): string
+    {
+        $escape = $this->getDriver() === 'mysql' ? '\\\\.|' : '';
+        $quoted = fn(string $quote) => "{$quote}(?:{$escape}{$quote}{$quote}|[^{$quote}" . ($escape === '' ? '' : '\\\\') . "])*{$quote}";
+
+        return $quoted("'") . '|' . $quoted('"') . '|`(?:``|[^`])*`';
     }
 
     /**

@@ -53,6 +53,7 @@ trait InteractsWithCursorPagination
      * @param string $direction
      * @param mixed $after
      * @return array{0: static, 1: string}
+     * @throws \LogicException
      */
     protected function newKeysetQuery(string $column, string $direction = 'asc', mixed $after = null): array
     {
@@ -61,6 +62,10 @@ trait InteractsWithCursorPagination
         $query = (clone $this)->groupConditions();
         $query->orderBy = [];
         $query->offset = null;
+
+        if ($query->having !== [] && !$query->isGroupedBy($column)) {
+            throw new \LogicException("Cannot page a having() query by \"{$column}\", because it is not grouped by it.");
+        }
 
         $segments = explode('.', $column);
         $key = end($segments);

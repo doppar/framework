@@ -305,8 +305,8 @@ class TemporalBuilder extends Builder
     {
         $rawOrders = array_filter($this->orderBy, fn(array $order) => isset($order['type']));
 
-        if ($this->joins !== [] || $this->groupBy !== [] || $rawOrders !== []) {
-            throw new \LogicException('Temporal queries do not support joins, groupBy() or orderByRaw().');
+        if ($this->joins !== [] || $this->groupBy !== [] || $this->having !== [] || $rawOrders !== []) {
+            throw new \LogicException('Temporal queries do not support joins, groupBy(), having() or orderByRaw().');
         }
     }
 

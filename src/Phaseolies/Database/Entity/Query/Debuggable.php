@@ -110,6 +110,7 @@ trait Debuggable
             'where' => $this->conditions,
             'order' => $this->orderBy,
             'group' => $this->groupBy,
+            'having' => $this->having,
             'limit' => $this->limit,
             'offset' => $this->offset,
             'joins' => $this->joins,

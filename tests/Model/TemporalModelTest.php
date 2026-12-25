@@ -740,6 +740,8 @@ class TemporalModelTest extends TestCase
         $queries = [
             MockTemporalRecord::at($at)->join('users', 'users.id', '=', 'temporal_records.id'),
             MockTemporalRecord::at($at)->groupBy('status'),
+            MockTemporalRecord::at($at)->having('id', '>', 1),
+            MockTemporalRecord::at($at)->havingRaw('COUNT(*) > 1'),
             MockTemporalRecord::at($at)->orderByRaw('id DESC'),
         ];
 
