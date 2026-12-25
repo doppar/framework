@@ -413,6 +413,43 @@ abstract class SharedBuilderDriverTestCase extends ModelQueryDriverTestCase
     }
 
     #[DataProvider('builders')]
+    public function testRowsCanBeGroupedBySeveralColumns(string $builder): void
+    {
+        $this->pdo->exec('INSERT INTO ' . self::ITEMS . " (name, grp, score) VALUES ('fay', 'x', 10)");
+        $query = fn() => $this->items($builder)->selectRaw('grp, score, COUNT(*) as total')->whereNotNull('grp');
+        $groups = fn($query) => array_map(
+            fn($row) => [$row['grp'], (int) $row['score'], (int) $row['total']],
+            $query->orderBy('grp')->orderBy('score')->get()->all()
+        );
+        $expected = [['x', 10, 2], ['x', 50, 1], ['y', 30, 1]];
+
+        $this->assertSame($expected, $groups($query()->groupBy('grp', 'score')));
+        $this->assertSame($expected, $groups($query()->groupBy(['grp', 'score'])));
+        $this->assertSame($expected, $groups($query()->groupBy('grp')->groupBy('score')));
+        $this->assertSame($expected, $groups($query()->groupBy(self::ITEMS . '.grp', self::ITEMS . '.score')));
+        $this->assertSame([['x', 10, 2]], $groups($query()->groupBy('grp', 'score')->having('total', '>', 1)));
+        $this->assertSame([['x', 50, 1], ['y', 30, 1]], $groups($query()->groupBy('grp', 'score')->having('score', '>', 10)));
+        $this->assertSame(3, $query()->groupBy('grp', 'score')->count());
+        $this->assertSame(3, (int) $query()->groupBy('grp', 'score')->orderBy('grp')->paginate(1)['total']);
+    }
+
+    #[DataProvider('builders')]
+    public function testGroupByRefusesUnsafeOrMissingColumns(string $builder): void
+    {
+        foreach ([[], [[]], ['grp', 'name; DROP TABLE x'], [['grp', '1=1 --']]] as $columns) {
+            $query = $this->items($builder);
+            $sql = $query->toSql();
+
+            try {
+                $query->groupBy(...$columns);
+                $this->fail('groupBy() accepted ' . json_encode($columns));
+            } catch (\InvalidArgumentException) {
+                $this->assertSame($sql, $query->toSql());
+            }
+        }
+    }
+
+    #[DataProvider('builders')]
     public function testHavingFiltersGroupsByAlias(string $builder): void
     {
         $query = fn() => $this->items($builder)->selectRaw('grp, COUNT(*) as total, SUM(score) as points')->groupBy('grp')->orderBy('grp');
@@ -904,6 +941,7 @@ abstract class SharedBuilderDriverTestCase extends ModelQueryDriverTestCase
             fn($q) => $q->whereRaw('score > ?', [1])->groupByRaw('grp')->orderByRaw('grp')->selectRaw('COUNT(*) as total'),
             fn($q) => $q->join(self::LINKS, 'name', '=', 'code', 'left')->groupBy('grp')->newest('id')->oldest('name'),
             fn($q) => $q->leftJoin(self::LINKS, fn($join) => $join->on('name', 'code')->where('label', 'a'))->crossJoin(self::STAMPED),
+            fn($q) => $q->select('grp', 'score')->groupBy('grp', 'score')->groupBy(['name']),
             fn($q) => $q->omit('grp')->whereName('ann')->whereScore('>', 1)->whereGrp(null)->limit(3)->offset(2),
             fn($q) => $q->whereLike('name', 'a')->orWhereLike('name', 'B', true)->hold(),
             fn($q) => $q->selectRaw('grp, COUNT(*) as total')->groupBy('grp')->having('total', '>', 1)->havingRaw('MAX(score) < ?', [9], 'OR'),
