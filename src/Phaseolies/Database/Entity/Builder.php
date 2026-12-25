@@ -638,65 +638,10 @@ class Builder extends BaseBuilder
                 $condition['column'] = $qualify($condition['column']);
                 $condition[1] = $this->timeframeExpression($condition['column'], $condition['part']);
             } elseif ($type === null && is_string($condition[1] ?? null)) {
-<<<<<<< HEAD
                 $column = $qualify($condition[1]);
                 $condition[1] = str_contains($column, '.') && preg_match('/^[\w.]+$/', $column)
                     ? $this->quoteIdentifier($column)
                     : $column;
-=======
-                if (preg_match('/^[A-Za-z_]\w*$/', $condition[1])) {
-                    $condition[1] = $this->quoteIdentifier("{$reference}.{$condition[1]}");
-                } elseif (preg_match('/^([A-Za-z_]\w*)\.([A-Za-z_]\w*)$/', $condition[1], $parts)) {
-                    $qualifier = $parts[1] === $table ? $reference : $parts[1];
-                    $condition[1] = $this->quoteIdentifier("{$qualifier}.{$parts[2]}");
-                }
-            }
-        }
-    }
-
-    /**
-     * Format conditions with AND/OR.
-     *
-     * @param array $conditionStrings
-     * @return array
-     */
-    protected function formatConditions(array $conditionStrings): array
-    {
-        $formattedConditions = [];
-
-        foreach ($this->conditions as $index => $condition) {
-            // Handle nested conditions
-            $hasType = isset($condition['type']);
-
-            if ($hasType) {
-                // Handle nested conditions
-                if ($condition['type'] === 'NESTED') {
-                    if ($index > 0) {
-                        $formattedConditions[] = $condition['boolean'] ?? 'AND';
-                    }
-                    $formattedConditions[] = $conditionStrings[$index];
-                }
-                // Handle EXISTS/NOT EXISTS conditions
-                elseif (in_array($condition['type'], ['EXISTS', 'NOT EXISTS'])) {
-                    if ($index > 0) {
-                        $formattedConditions[] = $condition['boolean'] ?? 'AND';
-                    }
-                    $formattedConditions[] = $conditionStrings[$index];
-                }
-                // Handle raw conditions
-                elseif ($condition['type'] === 'RAW_WHERE') {
-                    if ($index > 0) {
-                        $formattedConditions[] = $condition['boolean'];
-                    }
-                    $formattedConditions[] = $conditionStrings[$index];
-                }
-            } else {
-                // For regular conditions (without 'type' key)
-                if ($index > 0) {
-                    $formattedConditions[] = $condition[0]; // AND/OR
-                }
-                $formattedConditions[] = $conditionStrings[$index];
->>>>>>> 3388d3eedbf88a45a0cd565044ba6190b3c8c289
             }
         }
 
@@ -764,10 +709,6 @@ class Builder extends BaseBuilder
     private function hydrate(array $row, array $encrypted = []): object
     {
         $model = new $this->modelClass($row);
-<<<<<<< HEAD
-=======
-        $model->setOriginalAttributes($model->getAttributes());
->>>>>>> 3388d3eedbf88a45a0cd565044ba6190b3c8c289
 
         if ($this->withoutHooks) {
             $model->withoutHook();
@@ -777,16 +718,8 @@ class Builder extends BaseBuilder
             $model->setConnectionName($this->connectionName);
         }
 
-<<<<<<< HEAD
         $this->encryptModelAttributes($model, $encrypted);
         $model->setOriginalAttributes($model->getAttributes());
-=======
-        foreach ($encrypted as $attribute) {
-            $model->$attribute = $model->$attribute
-                ? encrypt($model->$attribute)
-                : $model->$attribute;
-        }
->>>>>>> 3388d3eedbf88a45a0cd565044ba6190b3c8c289
 
         return $model;
     }
@@ -796,11 +729,7 @@ class Builder extends BaseBuilder
      *
      * @return array
      */
-<<<<<<< HEAD
     protected function attributesToEncrypt(): array
-=======
-    private function attributesToEncrypt(): array
->>>>>>> 3388d3eedbf88a45a0cd565044ba6190b3c8c289
     {
         return $this->needsEncryption() && $this->takeWithoutEncryption
             ? $this->getEncryptedAttributes()
@@ -1366,12 +1295,9 @@ class Builder extends BaseBuilder
             $attributes['updated_at'] = $attributes[$column];
         }
 
-<<<<<<< HEAD
         return $query->whereNull($reference . $column)->runUpdate($attributes)->rowCount();
     }
 
-=======
->>>>>>> 3388d3eedbf88a45a0cd565044ba6190b3c8c289
     /**
      * Load a specific relation for the collection
      *
@@ -1817,61 +1743,6 @@ class Builder extends BaseBuilder
     }
 
     /**
-<<<<<<< HEAD
-=======
-     * Load one-to-one relationships
-     *
-     * @param array $models
-     * @param string $relation
-     * @param string $relatedModel
-     * @param string $foreignKey
-     * @param string $localKey
-     * @return void
-     */
-    protected function loadOneToOne(array $models, string $relation, string $relatedModel, string $foreignKey, string $localKey): void
-    {
-        $localKeys = array_map(fn($model) => $model->$localKey, $models);
-        $relatedModels = $relatedModel::query()
-            ->whereIn($foreignKey, $localKeys)
-            ->get()
-            ->keyBy($foreignKey);
-
-        foreach ($models as $model) {
-            $key = $model->$localKey;
-            if (isset($relatedModels[$key])) {
-                $model->setRelation($relation, $relatedModels[$key]);
-            }
-        }
-    }
-
-    /**
-     * Load one-to-many relationships
-     *
-     * @param array $models
-     * @param string $relation
-     * @param string $relatedModel
-     * @param string $foreignKey
-     * @param string $localKey
-     * @return void
-     */
-    protected function loadOneToMany(array $models, string $relation, string $relatedModel, string $foreignKey, string $localKey): void
-    {
-        $localKeys = array_map(fn($model) => $model->$localKey, $models);
-        $relatedModels = $relatedModel::query()
-            ->whereIn($foreignKey, $localKeys)
-            ->get()
-            ->getItemsGroupedBy($foreignKey);
-
-        foreach ($models as $model) {
-            $key = $model->$localKey;
-            if (isset($relatedModels[$key])) {
-                $model->setRelation($relation, new Collection($relatedModel, $relatedModels[$key]));
-            }
-        }
-    }
-
-    /**
->>>>>>> 3388d3eedbf88a45a0cd565044ba6190b3c8c289
      * Add relationships to be eager loaded with optional column selection.
      *
      * Supports formats:
@@ -1993,41 +1864,6 @@ class Builder extends BaseBuilder
     }
 
     /**
-<<<<<<< HEAD
-=======
-     * Bind values from nested queries
-     *
-     * @param PDOStatement $stmt
-     * @param self $nestedQuery
-     * @param int $index
-     * @return void
-     */
-    protected function bindNestedValues(PDOStatement $stmt, self $nestedQuery, int &$index): void
-    {
-        foreach ($nestedQuery->conditions as $nestedCondition) {
-            if (isset($nestedCondition['type']) && $nestedCondition['type'] === 'NESTED') {
-                $this->bindNestedValues($stmt, $nestedCondition['query'], $index);
-                continue;
-            }
-
-            // Bind regular nested conditions
-            if (!isset($nestedCondition['type'])) {
-                if (in_array($nestedCondition[2], ['BETWEEN', 'NOT BETWEEN'])) {
-                    $stmt->bindValue($index++, $nestedCondition[3], $this->getPdoParamType($nestedCondition[3]));
-                    $stmt->bindValue($index++, $nestedCondition[4], $this->getPdoParamType($nestedCondition[4]));
-                } elseif (in_array($nestedCondition[2], ['IN', 'NOT IN'])) {
-                    foreach ($nestedCondition[3] as $value) {
-                        $stmt->bindValue($index++, $value, $this->getPdoParamType($value));
-                    }
-                } elseif (!in_array($nestedCondition[2], ['IS NULL', 'IS NOT NULL'])) {
-                    $stmt->bindValue($index++, $nestedCondition[3], $this->getPdoParamType($nestedCondition[3]));
-                }
-            }
-        }
-    }
-
-    /**
->>>>>>> 3388d3eedbf88a45a0cd565044ba6190b3c8c289
      * Get the key of the row that was just inserted
      *
      * @param array $attributes
@@ -2036,7 +1872,6 @@ class Builder extends BaseBuilder
     protected function insertedId(array $attributes): mixed
     {
         return $attributes[$this->getModel()->getKeyName()] ?? parent::insertedId($attributes);
-<<<<<<< HEAD
     }
 
     /**
@@ -2055,8 +1890,6 @@ class Builder extends BaseBuilder
         $key = $model->getKeyName();
 
         return !isset($attributes[$key]) && $model->hasTableColumn($key) ? $key : null;
-=======
->>>>>>> 3388d3eedbf88a45a0cd565044ba6190b3c8c289
     }
 
     /**
@@ -2125,11 +1958,7 @@ class Builder extends BaseBuilder
         }
 
         if (app($this->modelClass)->usesTimestamps()) {
-<<<<<<< HEAD
             $attributes['updated_at'] ??= now();
-=======
-            $attributes['updated_at'] = now();
->>>>>>> 3388d3eedbf88a45a0cd565044ba6190b3c8c289
         }
 
         return $this->performUpdate($attributes);

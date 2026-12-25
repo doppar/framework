@@ -495,7 +495,6 @@ class TemporalBuilder extends Builder
         $column = $condition['column'] ?? $column;
         $actual = $this->normalizeBinding($model->getAttributes()[$column] ?? null);
 
-<<<<<<< HEAD
         if (isset($condition['part']) && $actual !== null) {
             $actual = (new \DateTimeImmutable($actual))->format(self::TIMEFRAME_FORMATS[$condition['part']]);
         }
@@ -503,9 +502,6 @@ class TemporalBuilder extends Builder
         $value = is_array($value) ? array_map($this->normalizeBinding(...), $value) : $this->normalizeBinding($value);
 
         return $this->evaluateCondition($actual, $operator, $value, $this->normalizeBinding($extra));
-=======
-        return $this->evaluateCondition($actual, $operator, $value, $extra);
->>>>>>> 3388d3eedbf88a45a0cd565044ba6190b3c8c289
     }
 
     /**

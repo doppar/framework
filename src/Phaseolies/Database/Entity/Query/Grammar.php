@@ -839,22 +839,13 @@ trait Grammar
                     $updateColumns
                 );
 
-<<<<<<< HEAD
                 if (empty($updateStatements)) {
                     return "INSERT INTO {$this->quoteIdentifier($this->table)} ({$columnsStr}) VALUES " .
-=======
-                if ($ignoreErrors || empty($updateStatements)) {
-                    return "INSERT INTO \"{$this->table}\" ({$columnsStr}) VALUES " .
->>>>>>> 3388d3eedbf88a45a0cd565044ba6190b3c8c289
                         implode(', ', $placeholders) .
                         " ON CONFLICT({$uniqueColumns}) DO NOTHING";
                 }
 
-<<<<<<< HEAD
                 return "INSERT INTO {$this->quoteIdentifier($this->table)} ({$columnsStr}) VALUES " .
-=======
-                return "INSERT INTO \"{$this->table}\" ({$columnsStr}) VALUES " .
->>>>>>> 3388d3eedbf88a45a0cd565044ba6190b3c8c289
                     implode(', ', $placeholders) .
                     " ON CONFLICT({$uniqueColumns}) DO UPDATE SET " .
                     implode(', ', $updateStatements);
@@ -863,13 +854,8 @@ trait Grammar
             'sqlite' => (function () use ($ignoreErrors, $uniqueBy, $columnsStr, $placeholders, $updateColumns) {
                 if ($this->sqliteSupportsOnConflict()) {
                     $uniqueColumns = implode(', ', array_map(fn($col) => "`$col`", $uniqueBy));
-<<<<<<< HEAD
                     if (empty($updateColumns)) {
                         return "INSERT INTO {$this->quoteIdentifier($this->table)} ({$columnsStr}) VALUES " .
-=======
-                    if ($ignoreErrors || empty($updateColumns)) {
-                        return "INSERT INTO `{$this->table}` ({$columnsStr}) VALUES " .
->>>>>>> 3388d3eedbf88a45a0cd565044ba6190b3c8c289
                             implode(', ', $placeholders) .
                             " ON CONFLICT({$uniqueColumns}) DO NOTHING";
                     }
