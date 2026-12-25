@@ -1019,6 +1019,20 @@ abstract class BaseBuilder
     }
 
     /**
+     * Paginate the results without counting them, leaving the query unchanged.
+     *
+     * @param int $perPage
+     * @return array
+     */
+    protected function browseQuery(int $perPage): array
+    {
+        return $this->buildCountlessPagination(
+            $perPage > 0 ? $perPage : 15,
+            fn(int $limit, int $offset) => (clone $this)->limit($limit)->offset($offset)->get()->all()
+        );
+    }
+
+    /**
      * Bind values to the prepared statement.
      *
      * @param PDOStatement $stmt

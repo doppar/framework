@@ -640,6 +640,7 @@ abstract class SharedBuilderDriverTestCase extends ModelQueryDriverTestCase
             'max' => [fn($query) => $query->max('score'), 50.0],
             'first' => [fn($query) => $query->first()->name, 'dee'],
             'paginate' => [fn($query) => $query->paginate(2)['total'], 5],
+            'browse' => [fn($query) => $query->browse(2)['has_more'], true],
             'cursorPaginate' => [fn($query) => $query->cursorPaginate(2)['has_more'], true],
             'groupConcat' => [fn($query) => strlen($query->groupConcat('name')), 19],
         ];
@@ -665,6 +666,22 @@ abstract class SharedBuilderDriverTestCase extends ModelQueryDriverTestCase
         $this->assertSame($sql, $query->toSql());
         $this->assertSame(['dee', 'cid'], $this->names($query));
         $this->assertSame($expected, $call($query));
+    }
+
+    #[DataProvider('builders')]
+    public function testBrowsePagesFilteredAndGroupedRows(string $builder): void
+    {
+        $names = fn($page) => array_map(fn($row) => is_array($row) ? $row['name'] : $row->name, $page['data']);
+        $filtered = $this->items($builder)->where('score', '>', 10)->orderBy('score', 'DESC')->browse(2);
+        $grouped = $this->items($builder)->select('name', 'COUNT(*) as total')->groupBy('name')
+            ->havingRaw('COUNT(*) = ?', [1])->orderBy('name')->browse(3);
+
+        $this->assertCount(2, $filtered['data']);
+        $this->assertTrue($filtered['has_more']);
+        $this->assertArrayNotHasKey('total', $filtered);
+        $this->assertSame(['ann', 'bob', 'cid'], $names($grouped));
+        $this->assertTrue($grouped['has_more']);
+        $this->assertFalse($this->items($builder)->browse(5)['has_more']);
     }
 
     #[DataProvider('builders')]

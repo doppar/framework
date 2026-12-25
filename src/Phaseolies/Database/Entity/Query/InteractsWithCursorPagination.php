@@ -194,4 +194,35 @@ trait InteractsWithCursorPagination
             'last_page' => $lastPage,
         ];
     }
+
+    /**
+     * Build the browse() payload, reading one extra row to know whether another page follows
+     *
+     * @param int $perPage
+     * @param \Closure(int, int): array $fetchRows
+     * @return array
+     */
+    protected function buildCountlessPagination(int $perPage, \Closure $fetchRows): array
+    {
+        $page = $this->resolveCurrentPage();
+        $reachable = $page <= intdiv(PHP_INT_MAX - 1, $perPage);
+        $offset = $reachable ? ($page - 1) * $perPage : 0;
+        $results = $reachable ? $fetchRows($perPage + 1, $offset) : [];
+        $hasMore = count($results) > $perPage;
+        $results = array_slice($results, 0, $perPage);
+        $path = $this->getCurrentPath();
+
+        return [
+            'data' => $results,
+            'first_page_url' => "{$path}?page=1",
+            'next_page_url' => $hasMore ? "{$path}?page=" . ($page + 1) : null,
+            'previous_page_url' => $page > 1 ? "{$path}?page=" . ($page - 1) : null,
+            'path' => $path,
+            'from' => $results === [] ? 0 : $offset + 1,
+            'to' => $results === [] ? 0 : $offset + count($results),
+            'per_page' => $perPage,
+            'current_page' => $page,
+            'has_more' => $hasMore,
+        ];
+    }
 }
