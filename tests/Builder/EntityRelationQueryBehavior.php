@@ -384,6 +384,113 @@ abstract class EntityRelationQueryDriverTestCase extends ModelQueryDriverTestCas
         }
     }
 
+    private function seedViews(): void
+    {
+        foreach ([1 => 10, 2 => 20, 3 => 33, 4 => 5, 5 => 7, 6 => 0, 7 => 8] as $id => $views) {
+            $this->pdo->exec("UPDATE dpr_rel_posts SET views = {$views} WHERE id = {$id}");
+        }
+    }
+
+    public function testAggregatesOfARelationAreEmbedded(): void
+    {
+        $this->seedViews();
+        $users = RelationQueryUser::query()
+            ->embedSum('posts', 'views')
+            ->embedAvg('posts', 'views')
+            ->embedMin('posts', 'views')
+            ->embedMax('posts', 'views')
+            ->embedCount('posts')
+            ->orderBy('id')
+            ->get();
+
+        $this->assertSame([63.0, 5.0, 15.0, 0.0], $this->column($users, 'posts_sum_views'));
+        $this->assertSame([21.0, 5.0, 5.0, null], $this->column($users, 'posts_avg_views'));
+        $this->assertSame([10.0, 5.0, 0.0, null], $this->column($users, 'posts_min_views'));
+        $this->assertSame([33.0, 5.0, 8.0, null], $this->column($users, 'posts_max_views'));
+        $this->assertSame([3, 1, 3, 0], $this->column($users, 'posts_count'));
+        $this->assertFalse($users->first()->relationLoaded('posts'));
+    }
+
+    public function testEmbeddedAggregatesKeepTextAndDates(): void
+    {
+        $user = RelationQueryUser::query()->embedMax('posts', 'title')->embedMin('posts', 'created_at')->find(1);
+
+        $this->assertSame('p3', $user->posts_max_title);
+        $this->assertStringStartsWith('2020-01-01 00:00:00', (string) $user->posts_min_created_at);
+    }
+
+    public function testEmbeddedAggregatesFollowConditions(): void
+    {
+        $this->seedViews();
+        $live = fn($query) => $query->where('live', 1);
+        $sums = fn($query, $column = 'posts_sum_views') => $this->column($query->orderBy('id')->get(), $column);
+
+        $this->assertSame([43.0, 0.0, 15.0, 0.0], $sums(RelationQueryUser::query()->embedSum('posts', 'views', $live)));
+        $this->assertSame([43.0, 0.0, 15.0, 0.0], $sums(RelationQueryUser::query()->embedSum(['posts' => $live], 'views')));
+        $this->assertSame([43.0, 0.0, 15.0, 0.0], $sums(RelationQueryUser::query()->embedSum(['posts'], 'views', $live)));
+        $this->assertSame([43.0, 0.0, 15.0, 0.0], $sums(RelationQueryUser::query()->embedSum('livePosts', 'views'), 'livePosts_sum_views'));
+        $this->assertSame([2, 0, 2, 0], $sums(RelationQueryUser::query()->embedCount(['posts'], $live), 'posts_count'));
+        $this->assertSame([10.0, 0.0, 0.0, 0.0], $sums(RelationQueryUser::query()->embedSum(
+            'posts',
+            'views',
+            fn($query) => $query->join('dpr_rel_comments', 'dpr_rel_comments.post_id', 'dpr_rel_posts.id')->where('body', 'c1')
+        )));
+    }
+
+    public function testAggregatesOfSeveralRelationsAndColumns(): void
+    {
+        $this->seedViews();
+        $user = RelationQueryUser::query()
+            ->embedSum(['posts', 'livePosts'], 'views')
+            ->embedSum('posts', 'live')
+            ->find(1);
+
+        $this->assertSame([63.0, 43.0, 2.0], [$user->posts_sum_views, $user->livePosts_sum_views, $user->posts_sum_live]);
+    }
+
+    public function testAggregatesOfOtherRelationTypes(): void
+    {
+        $this->seedViews();
+
+        $user = RelationQueryUser::query()->embedMax('tags', 'name')->embedMax('tags', 'id')->embedMax('tags', 'dpr_rel_user_tag.tag_id')->find(1);
+        $this->assertSame(['red', 2.0, 2.0], [$user->tags_max_name, $user->tags_max_id, $user->tags_max_tag_id]);
+        $this->assertSame('ann', RelationQueryPost::query()->embedMax('user', 'name')->find(1)->user_max_name);
+        $this->assertSame(5.0, RelationQueryUser::query()->embedSum('staff', 'id')->find(1)->staff_sum_id);
+
+        $user = RelationQueryUser::query()->embedMax('posts.comments', 'body')->find(1);
+        $this->assertSame(['c1', 'c2', null], $this->column($user->posts, 'comments_max_body'));
+    }
+
+    public function testEmbeddedAggregatesIgnoreAColumnSelection(): void
+    {
+        $user = RelationQueryUser::query()->embedCount('posts:id,title')->embedSum('posts:id,title', 'live')->find(1);
+
+        $this->assertSame([3, 2.0], [$user->posts_count, $user->posts_sum_live]);
+    }
+
+    public function testEmbeddedAggregatesAreNotChangesOfTheModel(): void
+    {
+        $user = RelationQueryUser::query()->embedCount('posts')->embedSum('posts', 'live')->find(1);
+        $this->assertSame([], $user->getDirtyAttributes());
+
+        $user->name = 'eve';
+        $this->assertTrue($user->save());
+        $this->assertSame([3, 2.0], [$user->posts_count, $user->posts_sum_live]);
+        $this->assertSame('eve', RelationQueryUser::find(1)->name);
+    }
+
+    public function testEmbeddedAggregatesRefuseUnsafeColumns(): void
+    {
+        foreach (['embedSum', 'embedAvg', 'embedMin', 'embedMax'] as $method) {
+            try {
+                RelationQueryUser::query()->{$method}('posts', 'views) FROM dpr_rel_posts --');
+                $this->fail("{$method}() accepted an unsafe column");
+            } catch (\InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
     public function testManyParentsAreLoadedInSeveralQueries(): void
     {
         $values = implode(',', array_fill(0, 5200, "('bulk')"));
@@ -391,10 +498,11 @@ abstract class EntityRelationQueryDriverTestCase extends ModelQueryDriverTestCas
         $last = (int) $this->pdo->query('SELECT MAX(id) FROM dpr_rel_users')->fetchColumn();
         $this->pdo->exec("INSERT INTO dpr_rel_posts (user_id, title) VALUES ({$last}, 'last')");
 
-        $users = RelationQueryUser::query()->embed('posts')->embedCount('posts')->orderBy('id')->get()->all();
+        $users = RelationQueryUser::query()->embed('posts')->embedCount('posts')->embedMax('posts', 'title')->orderBy('id')->get()->all();
 
         $this->assertSame(['last'], $this->column(end($users)->posts, 'title'));
         $this->assertSame(1, end($users)->posts_count);
+        $this->assertSame('last', end($users)->posts_max_title);
         $this->assertSame(3, $users[0]->posts_count);
     }
 
