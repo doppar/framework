@@ -242,6 +242,7 @@ class Builder extends BaseBuilder
     private function eachModelWithHooks(\Closure $callback): bool
     {
         $this->assertWithoutHaving('update or delete rows');
+        $this->assertWithoutUnion('update or delete rows');
 
         $ok = true;
 
@@ -772,6 +773,10 @@ class Builder extends BaseBuilder
         if ($renamed !== []) {
             $query = clone $query;
             $this->qualifyColumns($query, $renamed, '', []);
+
+            foreach ($query->unions as &$union) {
+                $union['query'] = $this->renameOuterTables($union['query'], $renamed);
+            }
         }
 
         return $query;
@@ -1626,6 +1631,7 @@ class Builder extends BaseBuilder
             throw new \BadMethodCallException("Relationship {$relation} does not exist on model " . get_class($model));
         }
 
+        $query->assertWithoutUnion("load or check the relation \"{$relation}\"");
         $query->relationScope = null;
 
         return $query;
@@ -1650,6 +1656,7 @@ class Builder extends BaseBuilder
         $query->having = [];
 
         $constraint($query);
+        $query->assertWithoutUnion('limit a relation');
 
         if ($own !== []) {
             $query->conditions = [...$own, ...$query->groupConditions()->conditions];
@@ -2155,6 +2162,32 @@ class Builder extends BaseBuilder
     protected function newAggregateQuery(): static
     {
         return $this->withoutEagerLoad();
+    }
+
+    /**
+     * Check if the query does more than combining rows, which another union must not undo
+     *
+     * @return bool
+     */
+    protected function hasClausesOnUnion(): bool
+    {
+        return $this->trashed !== 'include' || parent::hasClausesOnUnion();
+    }
+
+    /**
+     * Turn the query built so far into the first one of a union
+     *
+     * @return void
+     */
+    protected function becomeUnion(): void
+    {
+        $eagerLoad = $this->eagerLoad;
+
+        parent::becomeUnion();
+
+        $this->eagerLoad = $eagerLoad;
+        $this->relationScope = null;
+        $this->withoutSoftDeleteScope();
     }
 
     /**

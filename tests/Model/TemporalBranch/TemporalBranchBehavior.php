@@ -589,4 +589,18 @@ abstract class TemporalBranchTest extends ModelQueryDriverTestCase
 
         MockTemporalRecord::query()->whereIn('id', MockTemporalRecord::at('2026-01-01 00:00:00')->select('id'));
     }
+
+    public function testATemporalQueryCannotBePartOfAUnion(): void
+    {
+        $past = fn() => MockTemporalRecord::at('2026-01-01 00:00:00');
+
+        foreach ([fn() => $past()->union(MockTemporalRecord::query()), fn() => MockTemporalRecord::query()->union($past())] as $call) {
+            try {
+                $call();
+                $this->fail('A union accepted a temporal query.');
+            } catch (\LogicException $e) {
+                $this->assertStringContainsString('temporal query', $e->getMessage());
+            }
+        }
+    }
 }

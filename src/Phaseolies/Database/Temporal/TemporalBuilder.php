@@ -246,7 +246,7 @@ class TemporalBuilder extends Builder
      */
     protected function newSubquery(): static
     {
-        throw new \LogicException('A temporal query cannot be used as a subquery. Read its keys first and pass them as an array.');
+        throw new \LogicException('A temporal query cannot be used as a subquery or in a union. Read its keys first and pass them as an array.');
     }
 
     /**

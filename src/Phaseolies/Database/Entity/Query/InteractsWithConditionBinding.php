@@ -218,6 +218,7 @@ trait InteractsWithConditionBinding
         [, $bindings] = $this->buildWhereClause();
 
         return [
+            ...$this->getUnionBindings(),
             ...$this->getJoinBindings(),
             ...$bindings,
             ...$this->getGroupBindings(),

@@ -18,6 +18,7 @@ abstract class BaseBuilder
     use InteractsWithJoins;
     use InteractsWithRowLocks;
     use InteractsWithSubqueries;
+    use InteractsWithUnions;
 
     /**
      * Holds the PDO instance for database connectivity.
@@ -342,7 +343,7 @@ abstract class BaseBuilder
             $sql .= implode(', ', $this->wrapColumns($this->fields));
         }
 
-        $sql .= ' FROM ' . $this->wrapTable($this->table);
+        $sql .= ' FROM ' . $this->compileSource();
 
         $sql .= $this->compileJoins();
 
@@ -536,6 +537,13 @@ abstract class BaseBuilder
      */
     private function columnTypesWithoutMax(string $table): array
     {
+        if ($this->unions !== [] && $table === $this->table) {
+            return str_replace('bool', 'boolean', array_intersect(
+                $this->unionColumnTypes(),
+                ['bool', 'uuid', 'json', 'jsonb', 'bytea']
+            ));
+        }
+
         $literal = str_replace("'", "''", $this->wrapTable($this->baseTable($table)));
 
         return $this->pdo->query(
@@ -552,6 +560,10 @@ abstract class BaseBuilder
      */
     protected function getTableColumns(?string $table = null): array
     {
+        if ($this->unions !== [] && ($table ?? $this->table) === $this->table) {
+            return array_map(strval(...), array_keys($this->unionColumnTypes()));
+        }
+
         $sql = $this->getTableColumnsSql($this->baseTable($table ?? $this->table));
 
         $stmt = $this->pdo->query($sql);
@@ -1441,6 +1453,7 @@ abstract class BaseBuilder
     protected function runWrite(?string $set = null, array $setBindings = []): PDOStatement
     {
         $this->assertWithoutHaving('update or delete rows');
+        $this->assertWithoutUnion('update or delete rows');
 
         try {
             [$sql, $bindings] = $this->compileWrite($set, $setBindings);
@@ -1947,6 +1960,7 @@ abstract class BaseBuilder
         $this->offset = null;
         $this->lock = null;
         $this->joins = [];
+        $this->unions = [];
 
         return $this;
     }
