@@ -48,6 +48,21 @@ trait InteractsWithHaving
     }
 
     /**
+     * Add an OR HAVING condition on a selected alias or a column
+     *
+     * @param string $column
+     * @param mixed $operator
+     * @param mixed $value
+     * @return static
+     */
+    public function orHaving(string $column, $operator, mixed $value = null): self
+    {
+        return func_num_args() === 2
+            ? $this->having($column, '=', $operator, 'OR')
+            : $this->having($column, $operator, $value, 'OR');
+    }
+
+    /**
      * Add a raw HAVING clause to the query with optional bindings
      *
      * @param string $sql
@@ -64,6 +79,18 @@ trait InteractsWithHaving
         ];
 
         return $this;
+    }
+
+    /**
+     * Add a raw OR HAVING clause to the query with optional bindings
+     *
+     * @param string $sql
+     * @param array $bindings
+     * @return static
+     */
+    public function orHavingRaw(string $sql, array $bindings = []): self
+    {
+        return $this->havingRaw($sql, $bindings, 'OR');
     }
 
     /**

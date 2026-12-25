@@ -956,6 +956,18 @@ abstract class BaseBuilder
     }
 
     /**
+     * Add a raw OR WHERE clause to the query with optional bindings.
+     *
+     * @param string $sql
+     * @param array $bindings
+     * @return static
+     */
+    public function orWhereRaw(string $sql, array $bindings = []): self
+    {
+        return $this->whereRaw($sql, $bindings, 'OR');
+    }
+
+    /**
      * Get the records as per desc order
      *
      * @param string $column

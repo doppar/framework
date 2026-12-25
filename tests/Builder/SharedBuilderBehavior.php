@@ -428,6 +428,36 @@ abstract class SharedBuilderDriverTestCase extends ModelQueryDriverTestCase
     }
 
     #[DataProvider('builders')]
+    public function testRawConditionsCanBeAlternatives(string $builder): void
+    {
+        $names = fn($query) => $this->names($query->orderBy('id'));
+
+        $this->assertSame(['ann', 'eve'], $names($this->items($builder)->where('name', 'ann')->orWhereRaw('score > ?', [40])));
+        $this->assertSame(['ann', 'bob', 'eve'], $names(
+            $this->items($builder)->whereRaw('score = ?', [10])->orWhereRaw('score = ?', [20])->orWhereRaw('score = 50')
+        ));
+        $this->assertSame(['eve'], $names($this->items($builder)->orWhereRaw('score > ?', [40])));
+        $this->assertSame(['bob'], $names($this->items($builder)->where('score', '<', 30)->where(
+            fn($query) => $query->where('name', 'bob')->orWhereRaw('score > ?', [40])
+        )));
+    }
+
+    #[DataProvider('builders')]
+    public function testHavingConditionsCanBeAlternatives(string $builder): void
+    {
+        $query = fn() => $this->items($builder)->selectRaw('grp, COUNT(*) as total, SUM(score) as points')
+            ->whereNotNull('grp')->groupBy('grp')->orderBy('grp');
+
+        $this->assertSame(['x', 'y'], $this->groupNames($query()->having('total', '>', 1)->orHaving('points', 30)));
+        $this->assertSame(['x'], $this->groupNames($query()->having('total', '>', 1)->orHaving('points', '>', 1000)));
+        $this->assertSame(['x', 'y'], $this->groupNames($query()->having('total', '>', 100)->orHaving('grp', '!=', null)));
+        $this->assertSame([], $this->groupNames($query()->having('total', '>', 100)->orHaving('grp', null)));
+        $this->assertSame(['x', 'y'], $this->groupNames($query()->havingRaw('COUNT(*) > ?', [1])->orHavingRaw('SUM(score) = ?', [30])));
+        $this->assertSame(['y'], $this->groupNames($query()->orHavingRaw('SUM(score) = ?', [30])));
+        $this->assertSame(2, $query()->having('total', '>', 1)->orHavingRaw('SUM(score) = ?', [30])->count());
+    }
+
+    #[DataProvider('builders')]
     public function testHavingComparesFractions(string $builder): void
     {
         $query = fn() => $this->items($builder)->selectRaw('grp, AVG(score) as average')->whereNotNull('grp')->groupBy('grp')->orderBy('grp');
@@ -877,6 +907,7 @@ abstract class SharedBuilderDriverTestCase extends ModelQueryDriverTestCase
             fn($q) => $q->omit('grp')->whereName('ann')->whereScore('>', 1)->whereGrp(null)->limit(3)->offset(2),
             fn($q) => $q->whereLike('name', 'a')->orWhereLike('name', 'B', true)->hold(),
             fn($q) => $q->selectRaw('grp, COUNT(*) as total')->groupBy('grp')->having('total', '>', 1)->havingRaw('MAX(score) < ?', [9], 'OR'),
+            fn($q) => $q->selectRaw('grp, COUNT(*) as total')->where('id', 1)->orWhereRaw('score > ?', [1])->groupBy('grp')->having('total', 1)->orHaving('total', '>', 2)->orHavingRaw('MAX(score) < ?', [9]),
             fn($q) => $q->if('', fn($n) => $n->where('id', 1), fn($n) => $n->where('id', 2))->freeze(),
         ];
 

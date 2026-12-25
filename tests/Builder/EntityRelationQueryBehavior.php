@@ -497,6 +497,21 @@ abstract class EntityRelationQueryDriverTestCase extends ModelQueryDriverTestCas
         return $this->column($query->orderBy('id')->get(), 'name');
     }
 
+    public function testRawAlternativesStayInsideTheirRelation(): void
+    {
+        $either = fn($query) => $query->whereRaw('title = ?', ['p2'])->orWhereRaw('title = ?', ['p4']);
+
+        $this->assertSame(['ann', 'bob'], $this->names(RelationQueryUser::query()->present('posts', $either)));
+        $this->assertSame([1, 1, 0, 0], $this->column(
+            RelationQueryUser::query()->embedCount('posts', $either)->orderBy('id')->get(),
+            'posts_count'
+        ));
+        $this->assertSame(['p2'], $this->column($either(RelationQueryUser::find(1)->posts())->get(), 'title'));
+        $this->assertSame(['red'], $this->names(
+            RelationQueryTag::query()->whereRaw('name = ?', ['red'])->orWhereRaw('name = ?', ['old'])
+        ));
+    }
+
     public function testAColumnCanBeComparedWithASubquery(): void
     {
         $live = RelationQueryPost::query()->select('user_id')->where('live', 1);
