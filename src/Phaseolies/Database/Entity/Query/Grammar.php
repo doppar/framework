@@ -105,7 +105,7 @@ trait Grammar
         if (!static::isValidIdentifier($identifier)) {
             throw new \InvalidArgumentException(
                 "Invalid column identifier \"{$identifier}\". " .
-                "Use whereRaw()/orderByRaw()/groupByRaw() to build conditions from raw SQL expressions."
+                "Use whereRaw()/orderByRaw()/groupByRaw()/havingRaw() to build conditions from raw SQL expressions."
             );
         }
     }

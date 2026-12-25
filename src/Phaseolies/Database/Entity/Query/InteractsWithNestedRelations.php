@@ -54,11 +54,17 @@ trait InteractsWithNestedRelations
         $parent = $this->tableReference();
         $usedNames = [$parent];
         $conditions = '';
+        $parentColumn = '';
         $last = array_key_last($relations);
 
         foreach ($relations as $index => $relation) {
             $relatedQuery = $this->subqueryFor($currentModel, $relation, $index === $last ? $callback : null);
             $relationType = $currentModel->getLastRelationType();
+
+            if ($index !== $last) {
+                $relatedQuery->assertWithoutHaving("check a relation nested in \"{$relation}\"");
+            }
+
             $foreignKey = $currentModel->getLastForeignKey();
 
             $relatedModel = $relatedQuery->getModel();
@@ -84,6 +90,7 @@ trait InteractsWithNestedRelations
             if ($index === 0) {
                 $subqueryParts['from'] = $sourceSql;
                 $subqueryParts['where'] = $link;
+                $parentColumn = "{$quote($pivot ?? $related)}.{$quote($foreignKey)}";
             } else {
                 $subqueryParts['joins'][] = "INNER JOIN {$sourceSql} ON {$link}";
             }
@@ -116,6 +123,8 @@ trait InteractsWithNestedRelations
 
         $subquery .= " WHERE {$subqueryParts['where']}{$conditions}";
 
-        return $subquery;
+        return isset($relatedQuery)
+            ? $this->filterRelatedGroups($subquery, $relatedQuery, $parentColumn, $bindings)
+            : $subquery;
     }
 }

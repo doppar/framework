@@ -14,7 +14,7 @@ trait InteractsWithAggregateFucntion
     {
         $query = $this->newAggregateQuery();
 
-        if (empty($query->groupBy)) {
+        if (empty($query->groupBy) && $query->having === []) {
             $query->orderBy = [];
             $query->limit = null;
             $query->offset = null;
@@ -22,7 +22,8 @@ trait InteractsWithAggregateFucntion
 
         $query->lockBeforeAggregate();
 
-        $result = $query->select(["{$expression} as aggregate"])->first();
+        $filtered = $query->having === [] ? [] : $query->fieldsBehindGroupedAliases();
+        $result = $query->select(["{$expression} as aggregate", ...$filtered])->first();
 
         return $result->aggregate ?? null;
     }

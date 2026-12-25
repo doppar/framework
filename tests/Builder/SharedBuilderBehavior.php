@@ -256,6 +256,134 @@ abstract class SharedBuilderDriverTestCase extends ModelQueryDriverTestCase
         $this->assertSame(2, $this->items($builder)->selectRaw('UPPER(grp) as big')->whereNotNull('grp')->groupBy('big')->count());
     }
 
+    private function groupNames(QueryBuilder|EntityBuilder $query): array
+    {
+        return array_map(fn($row) => $row['grp'], $query->get()->all());
+    }
+
+    #[DataProvider('builders')]
+    public function testHavingFiltersGroupsByAlias(string $builder): void
+    {
+        $query = fn() => $this->items($builder)->selectRaw('grp, COUNT(*) as total, SUM(score) as points')->groupBy('grp')->orderBy('grp');
+
+        $this->assertSame(['y'], $this->groupNames($query()->having('total', 1)));
+        $this->assertSame(['x'], $this->groupNames($query()->whereNotNull('grp')->having('total', '>', 1)));
+        $this->assertSame(['x'], $this->groupNames($query()->whereNotNull('grp')->having('total', '>=', '2')));
+        $this->assertSame(['x', 'y'], $this->groupNames($query()->whereNotNull('grp')->having('total', '>', 1)->having('points', '=', 30, 'OR')));
+        $this->assertSame([], $this->groupNames($query()->having('total', '>', 1)->having('points', '<', 60)));
+        $this->assertSame(['x', 'y'], $this->groupNames($query()->having('grp', '!=', null)));
+        $this->assertSame([null], $this->groupNames($query()->having('grp', null)));
+        $this->assertSame(['x'], $this->groupNames($query()->having('grp', SharedBuilderGroup::X)));
+    }
+
+    #[DataProvider('builders')]
+    public function testHavingComparesFractions(string $builder): void
+    {
+        $query = fn() => $this->items($builder)->selectRaw('grp, AVG(score) as average')->whereNotNull('grp')->groupBy('grp')->orderBy('grp');
+
+        $this->assertSame(['x', 'y'], $this->groupNames($query()->having('average', '>', 29.5)));
+        $this->assertSame([], $this->groupNames($query()->having('average', '>', 30.5)));
+        $this->assertSame([], $this->groupNames($query()->having('average', '>', '30.5')));
+        $this->assertSame(['x', 'y'], $this->groupNames($query()->havingRaw('AVG(score) > ?', [29.5])));
+        $this->assertSame([], $this->groupNames($query()->havingRaw("AVG(score) > ? AND '?' = '?'", [30.5])));
+    }
+
+    #[DataProvider('builders')]
+    public function testHavingUsesTheValueAGroupShows(string $builder): void
+    {
+        $this->assertSame(['x'], $this->groupNames($this->items($builder)->select('grp', 'score')->whereNotNull('grp')->groupBy('grp')->having('score', '>', 30)));
+        $this->assertSame(['x'], $this->groupNames($this->items($builder)->select('grp')->whereNotNull('grp')->groupBy('grp')->having('score', '>', 30)));
+        $this->assertSame(['x'], $this->groupNames($this->items($builder)->select('grp', 'name as label')->whereNotNull('grp')->groupBy('grp')->having('label', 'eve')));
+        $this->assertSame(['x'], $this->groupNames($this->items($builder)->selectRaw('grp, SUM(score) as score')->whereNotNull('grp')->groupBy('grp')->having('score', 60)));
+
+        $rows = $this->items($builder)->selectRaw("COALESCE(grp, 'a,b') as label, COUNT(*) as total")->groupBy('label')->having('label', 'a,b')->get()->all();
+        $this->assertCount(1, $rows);
+        $this->assertSame(2, (int) $rows[0]['total']);
+    }
+
+    #[DataProvider('builders')]
+    public function testHavingBindingsKeepTheirPlace(string $builder): void
+    {
+        $query = $this->items($builder)
+            ->selectRaw('COUNT(*) as total, MAX(grp) as grp')
+            ->where('score', '>', 5)
+            ->groupByRaw("COALESCE(grp, 'none')")
+            ->havingRaw('COUNT(*) > ?', [1])
+            ->having('total', '<', 9)
+            ->orderByRaw('CASE WHEN MAX(grp) = ? THEN 0 ELSE 1 END', ['x']);
+
+        $this->assertSame(['x', null], $this->groupNames($query));
+        $this->assertSame(2, $query->count());
+    }
+
+    #[DataProvider('builders')]
+    public function testCountsAndAggregatesHonourHaving(string $builder): void
+    {
+        $query = $this->items($builder)->selectRaw('grp, COUNT(*) as total')->whereNotNull('grp')->groupBy('grp')->having('total', '>', 1);
+        $sql = $query->toSql();
+
+        $this->assertSame(1, $query->count());
+        $this->assertTrue($query->exists());
+        $this->assertSame(60.0, $query->sum('score'));
+        $this->assertSame('x', $query->first()['grp']);
+        $this->assertSame($sql, $query->toSql());
+        $this->assertSame(1, $this->items($builder)->select('grp')->whereNotNull('grp')->groupBy('grp')->having('score', '>', 30)->count());
+
+        $whole = fn(int $least) => $this->items($builder)->selectRaw('COUNT(*) as total')->having('total', '>', $least);
+        $this->assertSame([1, 0], [$whole(4)->count(), $whole(5)->count()]);
+        $this->assertCount(1, $whole(4)->get()->all());
+        $this->assertCount(0, $whole(5)->get()->all());
+    }
+
+    #[DataProvider('builders')]
+    public function testHavingRefusesUnsafeInput(string $builder): void
+    {
+        foreach ([['COUNT(*)', '>', 1], ['id', '> 1 OR 1 =', 1], ['id', '=', 1, 'OR 1=1 OR']] as $arguments) {
+            try {
+                $this->items($builder)->groupBy('grp')->having(...$arguments);
+                $this->fail('Accepted ' . implode(' ', $arguments));
+            } catch (\InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    public static function rowOperations(): array
+    {
+        $calls = [
+            'delete' => fn($q) => $q->delete(),
+            'update' => fn($q) => $q->update(['score' => 0]),
+            'increment' => fn($q) => $q->increment('score'),
+            'distinct' => fn($q) => $q->distinct('name'),
+            'cursorPaginate' => fn($q) => $q->cursorPaginate(2),
+        ];
+
+        $cases = [];
+
+        foreach ($calls as $name => $call) {
+            foreach (['query', 'entity'] as $builder) {
+                $cases["{$name} on the {$builder} builder"] = [$builder, $call];
+            }
+        }
+
+        return $cases;
+    }
+
+    #[DataProvider('rowOperations')]
+    public function testOperationsOnRowsRefuseHaving(string $builder, \Closure $call): void
+    {
+        $before = $this->scores();
+
+        try {
+            $call($this->items($builder)->groupBy('grp')->havingRaw('COUNT(*) > 1'));
+            $this->fail('The having() condition was ignored.');
+        } catch (\LogicException $e) {
+            $this->assertStringContainsString('having()', $e->getMessage());
+        }
+
+        $this->assertSame($before, $this->scores());
+    }
+
     #[DataProvider('builders')]
     public function testStatisticsMeanTheSameOnEveryDatabase(string $builder): void
     {
@@ -561,7 +689,7 @@ abstract class SharedBuilderDriverTestCase extends ModelQueryDriverTestCase
     #[DataProvider('builders')]
     public function testResetClearsTheQuery(string $builder): void
     {
-        $query = $this->items($builder)->select('name')->where('id', 1)->orderBy('id')->groupBy('name')
+        $query = $this->items($builder)->select('name')->where('id', 1)->orderBy('id')->groupBy('name')->having('name', 'ann')
             ->join(self::LINKS, 'name', '=', 'code')->limit(1)->offset(1)->hold();
 
         $this->assertSame($this->items($builder)->toSql(), $query->reset()->toSql());
@@ -579,6 +707,7 @@ abstract class SharedBuilderDriverTestCase extends ModelQueryDriverTestCase
             fn($q) => $q->join(self::LINKS, 'name', '=', 'code', 'left')->groupBy('grp')->newest('id')->oldest('name'),
             fn($q) => $q->omit('grp')->whereName('ann')->whereScore('>', 1)->whereGrp(null)->limit(3)->offset(2),
             fn($q) => $q->whereLike('name', 'a')->orWhereLike('name', 'B', true)->hold(),
+            fn($q) => $q->selectRaw('grp, COUNT(*) as total')->groupBy('grp')->having('total', '>', 1)->havingRaw('MAX(score) < ?', [9], 'OR'),
             fn($q) => $q->if('', fn($n) => $n->where('id', 1), fn($n) => $n->where('id', 2))->freeze(),
         ];
 

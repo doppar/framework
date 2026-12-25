@@ -247,6 +247,59 @@ abstract class EntityRelationQueryDriverTestCase extends ModelQueryDriverTestCas
         );
     }
 
+    public function testHavingFiltersParentsByTheirRelatedRows(): void
+    {
+        $names = fn($query) => $this->column($query->orderBy('id')->get(), 'name');
+        $many = fn($q) => $q->havingRaw('COUNT(*) > ?', [1]);
+
+        $this->assertSame(['ann', 'cid'], $names(RelationQueryUser::query()->present('posts', $many)));
+        $this->assertSame(['bob', 'dee'], $names(RelationQueryUser::query()->absent('posts', $many)));
+        $this->assertSame(['bob'], $names(RelationQueryUser::query()->present('posts', fn($q) => $q->havingRaw('COUNT(*) < 2'))));
+        $this->assertSame(['ann'], $names(RelationQueryUser::query()->present('tags', $many)));
+        $this->assertSame(['ann'], $names(RelationQueryUser::query()->present('staff', $many)));
+        $this->assertSame(['ann'], $names(RelationQueryUser::query()->present('posts.comments', $many)));
+        $this->assertSame(['ann'], $names(RelationQueryUser::query()->where('name', 'ann')->present('livePosts', $many)->where('team', 'p1')));
+
+        $byLive = fn($q) => $q->selectRaw('live, COUNT(*) as total')->where('title', '!=', 'p9')->groupBy('live')->having('total', '>', 1)->having('live', 1);
+        $this->assertSame(['ann', 'cid'], $names(RelationQueryUser::query()->present('posts', $byLive)));
+        $this->assertSame(['cid'], $names(RelationQueryUser::query()->present('staff', fn($q) => $q->groupBy('team')->having('name', 'dee'))));
+        $this->assertSame(2, RelationQueryUser::query()->present('posts', $byLive)->count());
+    }
+
+    public function testHavingOnALoadedRelation(): void
+    {
+        $filter = fn($q) => $q->selectRaw('user_id, live, COUNT(*) as total')->groupBy('user_id')->groupBy('live')->having('total', '>', 1);
+
+        $this->assertSame(
+            ['ann' => [1], 'bob' => [], 'cid' => [1], 'dee' => []],
+            array_map(fn($live) => array_map('intval', $live), $this->perUser(RelationQueryUser::query()->embed('posts', $filter), 'posts', 'live'))
+        );
+        $this->assertSame(1, RelationQueryUser::find(1)->posts()->groupBy('live')->havingRaw('COUNT(*) > 1')->count());
+    }
+
+    public function testHavingIsRefusedWhereItCannotBeApplied(): void
+    {
+        $calls = [
+            fn() => RelationQueryUser::query()->embedCount('posts', fn($q) => $q->havingRaw('COUNT(*) > 1'))->get(),
+            fn() => RelationQueryUser::query()->groupBy('team')->havingRaw('COUNT(*) > 1')->withHooks()->update(['team' => 'z']),
+            fn() => RelationQueryUser::query()->groupBy('team')->havingRaw('COUNT(*) > 1')->withHooks()->delete(),
+            fn() => RelationQueryUser::query()->groupBy('team')->havingRaw('COUNT(*) > 1')->purge(1, 2),
+            fn() => RelationQueryUser::query()->groupBy('team')->havingRaw('COUNT(*) > 1')->chunkById(1, fn() => null),
+        ];
+
+        foreach ($calls as $index => $call) {
+            try {
+                $call();
+                $this->fail("Call {$index} ignored having().");
+            } catch (\LogicException $e) {
+                $this->assertStringContainsString('having()', $e->getMessage());
+            }
+        }
+
+        $this->assertSame(4, $this->rows('dpr_rel_users'));
+        $this->assertSame(0, RelationQueryUser::where('team', 'z')->count());
+    }
+
     public function testALimitAppliesToEachParent(): void
     {
         $this->assertSame(

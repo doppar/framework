@@ -241,6 +241,8 @@ class Builder extends BaseBuilder
      */
     private function eachModelWithHooks(\Closure $callback): bool
     {
+        $this->assertWithoutHaving('update or delete rows');
+
         $ok = true;
 
         $run = function ($models) use ($callback, &$ok) {
@@ -504,7 +506,7 @@ class Builder extends BaseBuilder
             $subquery .= " AND {$softDeleteConstraint}";
         }
 
-        return $subquery;
+        return $this->filterRelatedGroups($subquery, $relatedQuery, "{$quote($pivot)}.{$quote($foreignKey)}", $bindings);
     }
 
     /**
@@ -535,7 +537,37 @@ class Builder extends BaseBuilder
             $subquery .= " AND {$softDeleteConstraint}";
         }
 
-        return $subquery;
+        return $this->filterRelatedGroups($subquery, $relatedQuery, "{$quote($related)}.{$quote($foreignKey)}", $bindings);
+    }
+
+    /**
+     * Add the HAVING clause of a related query to its subquery, grouping by the parent when it has no grouping
+     *
+     * @param string $subquery
+     * @param self $relatedQuery
+     * @param string $parentColumn
+     * @param array $bindings
+     * @return string
+     */
+    private function filterRelatedGroups(string $subquery, self $relatedQuery, string $parentColumn, array &$bindings): string
+    {
+        if ($relatedQuery->having === []) {
+            return $subquery;
+        }
+
+        if ($relatedQuery->groupBy === []) {
+            $relatedQuery->groupBy = [$parentColumn];
+        }
+
+        $select = clone $relatedQuery;
+        $select->fields = $relatedQuery->fieldsBehindGroupedAliases();
+
+        array_push($bindings, ...$relatedQuery->getGroupBindings(), ...$relatedQuery->getHavingBindings());
+
+        return 'SELECT ' . (implode(', ', $select->compileGroupedFields()) ?: '1')
+            . substr($subquery, strlen('SELECT 1'))
+            . ' GROUP BY ' . implode(', ', $relatedQuery->wrapColumns($relatedQuery->groupBy))
+            . $relatedQuery->compileHaving();
     }
 
     /**
@@ -597,7 +629,6 @@ class Builder extends BaseBuilder
      */
     private function compileRelatedConditions(self $relatedQuery, array $references, string $related, array &$bindings): string
     {
-        $relatedQuery->withoutGrouping();
         $this->qualifyColumns($relatedQuery, $references, $related);
 
         [$whereSql, $whereBindings] = $relatedQuery->buildConditionWhereClause();
@@ -662,7 +693,11 @@ class Builder extends BaseBuilder
 
         unset($order);
 
-        $query->groupBy = array_map($qualify, $query->groupBy);
+        $aliases = $query->selectedAliases();
+        $qualifyUnlessAlias = fn(string $column) => isset($aliases[$column]) ? $column : $qualify($column);
+
+        $query->groupBy = array_map($qualifyUnlessAlias, $query->groupBy);
+        $query->having = $query->renameHavingColumns($query->having, $qualifyUnlessAlias);
     }
 
     /**
@@ -1440,7 +1475,7 @@ class Builder extends BaseBuilder
 
         if (
             $query->fields === ['*'] && $query->conditions === [] && $query->joins === [] && $query->orderBy === []
-            && $query->groupBy === [] && $query->limit === null && $query->offset === null && $query->eagerLoad === []
+            && $query->groupBy === [] && $query->having === [] && $query->limit === null && $query->offset === null && $query->eagerLoad === []
         ) {
             return [[$query, $models]];
         }
@@ -1494,12 +1529,16 @@ class Builder extends BaseBuilder
 
         $own = $query->groupConditions()->conditions;
         $query->conditions = [];
+        $ownHaving = $query->groupHaving()->having;
+        $query->having = [];
 
         $constraint($query);
 
         if ($own !== []) {
             $query->conditions = [...$own, ...$query->groupConditions()->conditions];
         }
+
+        $query->having = [...$ownHaving, ...$query->groupHaving()->having];
     }
 
     /**
@@ -1579,7 +1618,7 @@ class Builder extends BaseBuilder
         $limit = $this->limit !== null && $this->limit >= 0 ? $this->limit : null;
         $offset = $this->offset ?? 0;
 
-        if ($parents === 1 || $this->groupBy !== [] || ($limit === null && $offset === 0)) {
+        if ($parents === 1 || $this->groupBy !== [] || $this->having !== [] || ($limit === null && $offset === 0)) {
             return $this->get();
         }
 
@@ -1716,6 +1755,7 @@ class Builder extends BaseBuilder
 
         foreach ($this->relationQueries($collection->all(), $relation) as [$query, $models]) {
             $this->constrainRelated($query, $constraint);
+            $query->assertWithoutHaving('embedCount() a relation');
 
             $owner = $models[0];
             $manyToMany = $owner->getLastRelationType() === 'bindToMany';
