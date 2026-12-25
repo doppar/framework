@@ -25,6 +25,13 @@ class Builder extends BaseBuilder
      */
     private const PARENT_KEYS_PER_QUERY = 5000;
 
+    /**
+     * How many parent keys one UNION reads on servers without window functions
+     *
+     * @var int
+     */
+    private const PARENT_KEYS_PER_UNION = 100;
+
     use InteractsWithModelQueryProcessing;
     use InteractsWithBigDataProcessing;
     use QueryUtils;
@@ -1582,29 +1589,20 @@ class Builder extends BaseBuilder
             $query->fields = ["{$this->tableReference()}.*"];
         }
 
-        $query->fields[] = $this->interpolateRawBindings(
-            "ROW_NUMBER() OVER (PARTITION BY {$this->quoteIdentifier($column)}{$this->compileOrderBy()}) as doppar_row",
-            $this->getOrderBindings()
-        );
-        $query->orderBy = [];
-        $query->limit = null;
-        $query->offset = null;
         $query->lock = null;
-
-        $sql = "SELECT * FROM ({$query->toSql()}) AS doppar_ranked WHERE doppar_row > {$offset}"
-            . ($limit === null ? '' : ' AND doppar_row <= ' . ($offset + $limit))
-            . ' ORDER BY doppar_row';
-
-        $stmt = $this->pdo->prepare($sql);
-        $this->bindValuesInOrder($stmt, $query->getSelectBindings());
-        $stmt->execute();
 
         $encrypted = $this->attributesToEncrypt();
         $models = [];
 
-        while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
-            unset($row['doppar_row']);
-            $models[] = $this->hydrate($row, $encrypted);
+        foreach ($query->perParentStatements($column, $limit, $offset) as [$sql, $bindings]) {
+            $stmt = $this->pdo->prepare($sql);
+            $this->bindValuesInOrder($stmt, $bindings);
+            $stmt->execute();
+
+            while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+                unset($row['doppar_row']);
+                $models[] = $this->hydrate($row, $encrypted);
+            }
         }
 
         $collection = new Collection($this->modelClass, $models);
@@ -1614,6 +1612,64 @@ class Builder extends BaseBuilder
         }
 
         return $collection;
+    }
+
+    /**
+     * Get the statements that read a limited number of rows for each parent key
+     *
+     * @param string $column
+     * @param int|null $limit
+     * @param int $offset
+     * @return \Generator<int, array{0: string, 1: array}>
+     */
+    private function perParentStatements(string $column, ?int $limit, int $offset): \Generator
+    {
+        if (!$this->supportsWindowFunctions()) {
+            foreach (array_chunk($this->relationScope[1], self::PARENT_KEYS_PER_UNION) as $keys) {
+                $queries = array_map(fn($key) => $this->scopedToParents($column, [$key]), $keys);
+
+                yield [
+                    implode(' UNION ALL ', array_map(fn(self $query) => "({$query->toSql()})", $queries)),
+                    array_merge(...array_map(fn(self $query) => $query->getSelectBindings(), $queries)),
+                ];
+            }
+
+            return;
+        }
+
+        $query = clone $this;
+        $query->fields[] = $this->interpolateRawBindings(
+            "ROW_NUMBER() OVER (PARTITION BY {$this->quoteIdentifier($column)}{$this->compileOrderBy()}) as doppar_row",
+            $this->getOrderBindings()
+        );
+        $query->orderBy = [];
+        $query->limit = null;
+        $query->offset = null;
+
+        yield [
+            "SELECT * FROM ({$query->toSql()}) AS doppar_ranked WHERE doppar_row > {$offset}"
+                . ($limit === null ? '' : ' AND doppar_row <= ' . ($offset + $limit))
+                . ' ORDER BY doppar_row',
+            $query->getSelectBindings(),
+        ];
+    }
+
+    /**
+     * Check if the database server has window functions, which MySQL 5.7 and MariaDB 10.1 lack
+     *
+     * @return bool
+     */
+    private function supportsWindowFunctions(): bool
+    {
+        if ($this->getDriver() !== 'mysql') {
+            return true;
+        }
+
+        $version = (string) $this->pdo->getAttribute(PDO::ATTR_SERVER_VERSION);
+
+        return preg_match('/([\d.]+)-MariaDB/i', $version, $mariaDb) === 1
+            ? version_compare($mariaDb[1], '10.2', '>=')
+            : version_compare($version, '8.0', '>=');
     }
 
     /**
