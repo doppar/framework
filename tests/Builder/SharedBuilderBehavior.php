@@ -6,7 +6,11 @@ use Phaseolies\Database\Entity\Builder as EntityBuilder;
 use Phaseolies\Database\Entity\Model;
 use Phaseolies\Database\Entity\Query\BaseBuilder;
 use Phaseolies\Database\Entity\Query\Builder as QueryBuilder;
+use Phaseolies\Database\Entity\Query\JoinClause;
 use Phaseolies\Database\Temporal\TemporalBuilder;
+use Phaseolies\DI\Container;
+use Phaseolies\Http\Exceptions\HttpException;
+use Phaseolies\Http\Support\RequestAbortion;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\Database\ModelQueryDriverTestCase;
 
@@ -28,6 +32,14 @@ class SharedBuilderStampedItem extends Model
 enum SharedBuilderGroup: string
 {
     case X = 'x';
+}
+
+class SharedBuilderAbortion extends RequestAbortion
+{
+    public function abort(int $code, string $message = '', array $headers = []): void
+    {
+        throw HttpException::fromStatusCode($code, $message, null, $headers);
+    }
 }
 
 /**
@@ -176,6 +188,145 @@ abstract class SharedBuilderDriverTestCase extends ModelQueryDriverTestCase
 
         $joined()->delete();
         $this->assertSame(['bob', 'cid', 'dee'], array_keys($this->scores()));
+    }
+
+    private function joinable(string $builder): QueryBuilder|EntityBuilder
+    {
+        $this->pdo->exec('DELETE FROM ' . self::LINKS);
+        $this->pdo->exec('INSERT INTO ' . self::LINKS . " (code, label) VALUES ('x', 'yes'), ('y', 'no'), ('z', 'yes')");
+
+        return $this->items($builder)->select('name', 'label')->orderBy('name')->orderBy('label');
+    }
+
+    private function pairs(QueryBuilder|EntityBuilder $query): array
+    {
+        return array_map(fn($row) => ($row['name'] ?? '-') . ':' . ($row['label'] ?? '-'), $query->get()->all());
+    }
+
+    #[DataProvider('builders')]
+    public function testJoinShortcutsKeepTheRightRows(string $builder): void
+    {
+        $left = $this->joinable($builder)->leftJoin(self::LINKS, 'code', '=', 'grp');
+        $this->assertSame(['ann:yes', 'bob:-', 'cid:no', 'dee:-', 'eve:yes'], $this->pairs($left));
+        $this->assertSame($left->toSql(), $this->joinable($builder)->leftJoin(self::LINKS, 'code', 'grp')->toSql());
+
+        $right = $this->joinable($builder)->rightJoin(self::LINKS, 'code', '=', 'grp');
+        $this->assertEqualsCanonicalizing(['ann:yes', 'cid:no', 'eve:yes', '-:yes'], $this->pairs($right));
+
+        $cross = $this->joinable($builder)->crossJoin(self::LINKS)->where('name', 'bob');
+        $this->assertSame(['bob:no', 'bob:yes', 'bob:yes'], $this->pairs($cross));
+        $this->assertSame(15, $this->joinable($builder)->crossJoin(self::LINKS)->count());
+        $this->assertCount(3, $this->joinable($builder)->join(self::LINKS, 'code', '=', 'grp', 'cross')->get()->all());
+    }
+
+    #[DataProvider('builders')]
+    public function testAJoinCanHaveSeveralConditions(string $builder): void
+    {
+        $both = $this->joinable($builder)
+            ->where('score', '<', 50)
+            ->leftJoin(self::LINKS, fn(JoinClause $join) => $join->on('code', '=', 'grp')->where('label', 'yes'));
+
+        $this->assertSame(['ann:yes', 'bob:-', 'cid:-', 'dee:-'], $this->pairs($both));
+        $this->assertSame(4, $both->count());
+        $this->assertSame(100.0, $both->sum('score'));
+
+        $either = $this->joinable($builder)->join(self::LINKS, fn(JoinClause $join) => $join
+            ->on(fn(JoinClause $group) => $group->on('code', 'grp')->orWhere('code', 'z'))
+            ->whereIn('label', ['yes', 'maybe'])
+            ->whereNotIn('name', ['dee'])
+            ->whereNotNull('label'));
+
+        $this->assertSame(['ann:yes', 'ann:yes', 'bob:yes', 'cid:yes', 'eve:yes', 'eve:yes'], $this->pairs($either));
+        $this->assertSame(['bob:no', 'dee:no'], $this->pairs(
+            $this->joinable($builder)->join(self::LINKS, fn(JoinClause $join) => $join->whereNull('grp')->where('label', '!=', 'yes'))
+        ));
+        $this->assertSame(['ann:yes', 'cid:no', 'eve:yes'], $this->pairs(
+            $this->joinable($builder)->join(self::LINKS, fn(JoinClause $join) => $join->on('code', 'grp')->where('label', '<>', null))
+        ));
+        $this->assertCount(4, $this->joinable($builder)->join(self::LINKS, fn(JoinClause $join) => $join->on('code', 'grp')->orOn('name', '=', 'label')->orWhere('score', '>', 40)->where('code', 'y')->orOn('code', 'grp'))->get()->all());
+    }
+
+    #[DataProvider('builders')]
+    public function testJoinValuesAreBoundBeforeTheOtherValues(string $builder): void
+    {
+        $query = fn() => $this->joinable($builder)
+            ->where('score', '>', 5)
+            ->join(self::LINKS, fn(JoinClause $join) => $join->on('code', 'grp')->where('label', 'yes'))
+            ->orderByRaw('CASE WHEN score = ? THEN 0 ELSE 1 END', [50]);
+
+        $this->assertSame(['ann:yes', 'eve:yes'], $this->pairs($query()));
+        $this->assertSame(2, $query()->count());
+
+        $grouped = $this->items($builder)->selectRaw('label, COUNT(*) as total')->where('score', '>', 5)
+            ->join(self::LINKS, fn(JoinClause $join) => $join->on('code', 'grp')->where('label', 'yes'))
+            ->groupBy('label')->having('total', '>', 1);
+        $this->assertCount(1, $grouped->get()->all());
+
+        $this->items($builder)
+            ->join(self::LINKS, fn(JoinClause $join) => $join->on('code', 'grp')->where('label', 'yes'))
+            ->where('score', '>', 20)
+            ->update(['score' => 1]);
+        $this->assertSame(['ann' => 10, 'bob' => 20, 'cid' => 30, 'dee' => 40, 'eve' => 1], $this->scores());
+    }
+
+    #[DataProvider('builders')]
+    public function testJoinsRefuseUnsafeInput(string $builder): void
+    {
+        $joins = [
+            fn($q) => $q->leftJoin(self::LINKS . ' ON 1=1 --', 'code', '=', 'grp'),
+            fn($q) => $q->crossJoin(self::LINKS . '; DROP TABLE x'),
+            fn($q) => $q->rightJoin(self::LINKS, 'code', 'LIKE', 'grp'),
+            fn($q) => $q->leftJoin(self::LINKS, 'code'),
+            fn($q) => $q->join(self::LINKS, fn($join) => null),
+            fn($q) => $q->join(self::LINKS, fn($join) => $join->on(fn($group) => null)),
+            fn($q) => $q->join(self::LINKS, fn($join) => $join->on('code', '=', "grp' OR 1=1")),
+            fn($q) => $q->join(self::LINKS, fn($join) => $join->where('1=1 OR code', 'x')),
+            fn($q) => $q->join(self::LINKS, fn($join) => $join->on(fn($group) => $group->where('code', '= 1 OR', 'x'))),
+        ];
+
+        foreach ($joins as $index => $join) {
+            try {
+                $join($this->items($builder));
+                $this->fail("Join {$index} was accepted.");
+            } catch (\InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    private function statusOf(\Closure $callback): array
+    {
+        Container::getInstance()->bind('abort', fn() => new SharedBuilderAbortion());
+
+        try {
+            $callback();
+        } catch (HttpException $e) {
+            return [$e->getStatusCode(), $e->getMessage()];
+        }
+
+        $this->fail('The request was not aborted.');
+    }
+
+    #[DataProvider('builders')]
+    public function testFirstOrAbort(string $builder): void
+    {
+        $this->assertSame('eve', $this->items($builder)->orderBy('id', 'DESC')->firstOrAbort()['name']);
+        $this->assertSame(404, $this->statusOf(fn() => $this->items($builder)->where('id', 0)->firstOrAbort())[0]);
+        $this->assertSame([410, 'Gone'], $this->statusOf(fn() => $this->items($builder)->where('id', 0)->firstOrAbort(410, 'Gone')));
+    }
+
+    public function testFindOrAbort(): void
+    {
+        $this->assertSame('ann', SharedBuilderItem::findOrAbort(1)->name);
+        $this->assertSame('ann', SharedBuilderItem::firstOrAbort()->name);
+        $this->assertCount(2, SharedBuilderItem::findOrAbort([1, '2', 2])->all());
+        $this->assertCount(2, SharedBuilderItem::select('name')->findOrAbort([1, 2])->all());
+        $this->assertCount(0, SharedBuilderItem::findOrAbort([])->all());
+
+        $this->assertSame([403, 'No'], $this->statusOf(fn() => SharedBuilderItem::findOrAbort(99, 403, 'No')));
+        $this->assertSame(404, $this->statusOf(fn() => SharedBuilderItem::findOrAbort(null))[0]);
+        $this->assertSame(404, $this->statusOf(fn() => SharedBuilderItem::findOrAbort([1, 99]))[0]);
+        $this->assertSame(404, $this->statusOf(fn() => SharedBuilderItem::where('name', 'bob')->findOrAbort(1))[0]);
     }
 
     #[DataProvider('builders')]
@@ -705,6 +856,7 @@ abstract class SharedBuilderDriverTestCase extends ModelQueryDriverTestCase
             fn($q) => $q->whereNull('grp')->orWhereNull('name')->whereNotNull('id')->orWhereNotNull('score'),
             fn($q) => $q->whereRaw('score > ?', [1])->groupByRaw('grp')->orderByRaw('grp')->selectRaw('COUNT(*) as total'),
             fn($q) => $q->join(self::LINKS, 'name', '=', 'code', 'left')->groupBy('grp')->newest('id')->oldest('name'),
+            fn($q) => $q->leftJoin(self::LINKS, fn($join) => $join->on('name', 'code')->where('label', 'a'))->crossJoin(self::STAMPED),
             fn($q) => $q->omit('grp')->whereName('ann')->whereScore('>', 1)->whereGrp(null)->limit(3)->offset(2),
             fn($q) => $q->whereLike('name', 'a')->orWhereLike('name', 'B', true)->hold(),
             fn($q) => $q->selectRaw('grp, COUNT(*) as total')->groupBy('grp')->having('total', '>', 1)->havingRaw('MAX(score) < ?', [9], 'OR'),

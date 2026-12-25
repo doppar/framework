@@ -15,6 +15,7 @@ abstract class BaseBuilder
     use InteractsWithConditionBinding;
     use InteractsWithCursorPagination;
     use InteractsWithHaving;
+    use InteractsWithJoins;
     use InteractsWithRowLocks;
 
     /**
@@ -72,13 +73,6 @@ abstract class BaseBuilder
      * @var int|null
      */
     protected ?int $offset = null;
-
-    /**
-     * The join clauses for the query.
-     *
-     * @var array
-     */
-    protected array $joins = [];
 
     /**
      * Set the fields to select.
@@ -371,23 +365,6 @@ abstract class BaseBuilder
         }
 
         return $sql . $this->compileLock();
-    }
-
-    /**
-     * Compile the JOIN clauses
-     *
-     * @return string
-     */
-    protected function compileJoins(): string
-    {
-        $sql = '';
-
-        foreach ($this->joins as $join) {
-            $sql .= ' ' . strtoupper($join['type']) . ' JOIN ' . $this->wrapTable($join['table']) .
-                ' ON ' . $this->wrapColumn($join['first']) . ' ' . $join['operator'] . ' ' . $this->wrapColumn($join['second']);
-        }
-
-        return $sql;
     }
 
     /**
@@ -755,31 +732,22 @@ abstract class BaseBuilder
     abstract public function first();
 
     /**
-     * Add a join clause to the query.
+     * Execute the query and return the first result, or abort the request when there is none
      *
-     * @param string $table
-     * @param string $first
-     * @param string $operator
-     * @param string $second
-     * @param string $type
-     * @return static
+     * @param int $code
+     * @param string $message
+     * @return mixed
+     * @throws \Phaseolies\Http\Exceptions\HttpException|\Phaseolies\Http\Exceptions\HttpResponseException
      */
-    public function join(string $table, string $first, string $operator, string $second, string $type = 'inner'): self
+    public function firstOrAbort(int $code = 404, string $message = '')
     {
-        $this->assertValidTable($table);
-        $this->assertValidIdentifier($first);
-        $this->assertValidIdentifier($second);
-        $operator = $this->normalizeOperator($operator, self::JOIN_OPERATORS, 'join');
-        $type = $this->normalizeOperator($type, self::JOIN_TYPES, 'join type');
+        $result = $this->first();
 
-        $this->joins[] = [
-            'table' => $table,
-            'first' => $first,
-            'operator' => $operator,
-            'second' => $second,
-            'type' => $type
-        ];
-        return $this;
+        if ($result === null) {
+            abort($code, $message);
+        }
+
+        return $result;
     }
 
     /**
