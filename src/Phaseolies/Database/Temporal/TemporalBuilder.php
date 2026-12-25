@@ -310,30 +310,6 @@ class TemporalBuilder extends Builder
     }
 
     /**
-     * Add a nested WHERE group. The nested query keeps the same point in time.
-     *
-     * @param callable $callback
-     * @param string $boolean
-     * @return self
-     */
-    public function whereNested(callable $callback, string $boolean = 'AND'): self
-    {
-        $nested = new self($this->pdo, $this->table, $this->modelClass, $this->rowPerPage, $this->datetime);
-
-        $callback($nested);
-
-        if (!empty($nested->conditions)) {
-            $this->conditions[] = [
-                'type' => 'NESTED',
-                'query' => $nested,
-                'boolean' => $boolean,
-            ];
-        }
-
-        return $this;
-    }
-
-    /**
      * Evaluate a single condition against an actual value.
      *
      * @param mixed $actual

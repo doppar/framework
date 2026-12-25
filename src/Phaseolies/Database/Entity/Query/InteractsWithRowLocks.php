@@ -14,7 +14,7 @@ trait InteractsWithRowLocks
     /**
      * Lock the selected rows for update until the transaction ends
      *
-     * @return self
+     * @return static
      */
     public function hold(): self
     {
@@ -26,7 +26,7 @@ trait InteractsWithRowLocks
     /**
      * Lock the selected rows against changes until the transaction ends
      *
-     * @return self
+     * @return static
      */
     public function freeze(): self
     {

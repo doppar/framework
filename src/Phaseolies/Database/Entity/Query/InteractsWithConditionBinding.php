@@ -30,7 +30,7 @@ trait InteractsWithConditionBinding
      * @param string $field
      * @param array $values
      * @param string $operator
-     * @return self
+     * @return static
      */
     protected function addInCondition(string $boolean, string $field, array $values, string $operator): self
     {
@@ -241,7 +241,7 @@ trait InteractsWithConditionBinding
      * @param array $bindings
      * @return void
      */
-    private function bindValuesInOrder(PDOStatement $stmt, array $bindings): void
+    protected function bindValuesInOrder(PDOStatement $stmt, array $bindings): void
     {
         $index = 1;
 
@@ -296,7 +296,7 @@ trait InteractsWithConditionBinding
      * @return string
      * @throws \InvalidArgumentException
      */
-    private function quoteRawValue(mixed $value): string
+    protected function quoteRawValue(mixed $value): string
     {
         return match (true) {
             $value === null => 'NULL',

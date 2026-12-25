@@ -800,56 +800,32 @@ trait Grammar
                 "INTO `{$this->table}` ({$columnsStr}) VALUES " .
                 implode(', ', $placeholders) .
                 " ON DUPLICATE KEY UPDATE " .
-                implode(', ', $updateStatements),
+                implode(', ', $updateStatements ?: array_map(fn($col) => "`{$col}` = `{$col}`", $uniqueBy)),
 
             'pgsql' => (function () use ($ignoreErrors, $uniqueBy, $columnsStr, $placeholders, $updateColumns, $updateStatements) {
                 $uniqueColumns = implode(', ', array_map(fn($col) => "\"{$col}\"", $uniqueBy));
 
-                if ($ignoreErrors) {
+                $updateStatements = $updateStatements ?: array_map(
+                    fn($col) => "\"{$col}\" = EXCLUDED.\"{$col}\"",
+                    $updateColumns
+                );
+
+                if ($ignoreErrors || empty($updateStatements)) {
                     return "INSERT INTO \"{$this->table}\" ({$columnsStr}) VALUES " .
                         implode(', ', $placeholders) .
                         " ON CONFLICT({$uniqueColumns}) DO NOTHING";
                 }
 
-                // If updateStatements is provided, use it directly
-                if (!empty($updateStatements)) {
-                    $updateClause = implode(', ', $updateStatements);
-                }
-                // If updateColumns is provided, build statements from it
-                elseif (!empty($updateColumns)) {
-                    $updateStatements = array_map(
-                        fn($col) => "\"{$col}\" = EXCLUDED.\"{$col}\"",
-                        $updateColumns
-                    );
-                    $updateClause = implode(', ', $updateStatements);
-                }
-                // Fallback: update all columns except unique ones
-                else {
-                    // Get all table columns and exclude unique columns
-                    $allColumns = $this->getTableColumns();
-                    $columnsToUpdate = array_diff($allColumns, $uniqueBy);
-
-                    if (empty($columnsToUpdate)) {
-                        throw new \RuntimeException("No columns available to update in UPSERT operation");
-                    }
-
-                    $updateStatements = array_map(
-                        fn($col) => "\"{$col}\" = EXCLUDED.\"{$col}\"",
-                        $columnsToUpdate
-                    );
-                    $updateClause = implode(', ', $updateStatements);
-                }
-
                 return "INSERT INTO \"{$this->table}\" ({$columnsStr}) VALUES " .
                     implode(', ', $placeholders) .
                     " ON CONFLICT({$uniqueColumns}) DO UPDATE SET " .
-                    $updateClause;
+                    implode(', ', $updateStatements);
             })(),
 
             'sqlite' => (function () use ($ignoreErrors, $uniqueBy, $columnsStr, $placeholders, $updateColumns) {
                 if ($this->sqliteSupportsOnConflict()) {
                     $uniqueColumns = implode(', ', array_map(fn($col) => "`$col`", $uniqueBy));
-                    if ($ignoreErrors) {
+                    if ($ignoreErrors || empty($updateColumns)) {
                         return "INSERT INTO `{$this->table}` ({$columnsStr}) VALUES " .
                             implode(', ', $placeholders) .
                             " ON CONFLICT({$uniqueColumns}) DO NOTHING";
@@ -898,7 +874,7 @@ trait Grammar
      * @param string $value
      * @param bool $caseSensitive
      * @param string $boolean
-     * @return self
+     * @return static
      */
     protected function addLikeCondition(string $field, string $value, bool $caseSensitive, string $boolean): self
     {

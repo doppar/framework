@@ -11,7 +11,7 @@ trait InteractsWithTimeframe
      * @param mixed $operator
      * @param string|null $value
      * @param string $boolean
-     * @return self
+     * @return static
      */
     public function whereDate(string $column, $operator, ?string $value = null, string $boolean = 'AND'): self
     {
@@ -38,8 +38,7 @@ trait InteractsWithTimeframe
      * @param string $column
      * @param mixed $operator
      * @param string|null $value
-     * @param string $boolean
-     * @return self
+     * @return static
      */
     public function orWhereDate(string $column, $operator, ?string $value = null): self
     {
@@ -58,7 +57,7 @@ trait InteractsWithTimeframe
      * @param mixed $operator
      * @param string|null $value
      * @param string $boolean
-     * @return self
+     * @return static
      */
     public function whereMonth(string $column, $operator, ?string $value = null, string $boolean = 'AND'): self
     {
@@ -85,7 +84,7 @@ trait InteractsWithTimeframe
      * @param string $column
      * @param mixed $operator
      * @param string|null $value
-     * @return self
+     * @return static
      */
     public function orWhereMonth(string $column, $operator, ?string $value = null): self
     {
@@ -104,7 +103,7 @@ trait InteractsWithTimeframe
      * @param mixed $operator
      * @param string|null $value
      * @param string $boolean
-     * @return self
+     * @return static
      */
     public function whereYear(string $column, $operator, ?string $value = null, string $boolean = 'AND'): self
     {
@@ -131,7 +130,7 @@ trait InteractsWithTimeframe
      * @param string $column
      * @param mixed $operator
      * @param string|null $value
-     * @return self
+     * @return static
      */
     public function orWhereYear(string $column, $operator, ?string $value = null): self
     {
@@ -150,7 +149,7 @@ trait InteractsWithTimeframe
      * @param mixed $operator
      * @param string|null $value
      * @param string $boolean
-     * @return self
+     * @return static
      */
     public function whereDay(string $column, $operator, ?string $value = null, string $boolean = 'AND'): self
     {
@@ -177,7 +176,7 @@ trait InteractsWithTimeframe
      * @param string $column
      * @param mixed $operator
      * @param string|null $value
-     * @return self
+     * @return static
      */
     public function orWhereDay(string $column, $operator, ?string $value = null): self
     {
@@ -196,7 +195,7 @@ trait InteractsWithTimeframe
      * @param mixed $operator
      * @param string|null $value
      * @param string $boolean
-     * @return self
+     * @return static
      */
     public function whereTime(string $column, $operator, ?string $value = null, string $boolean = 'AND'): self
     {
@@ -223,7 +222,7 @@ trait InteractsWithTimeframe
      * @param string $column
      * @param mixed $operator
      * @param string|null $value
-     * @return self
+     * @return static
      */
     public function orWhereTime(string $column, $operator, ?string $value = null): self
     {
@@ -239,7 +238,7 @@ trait InteractsWithTimeframe
      * Filter records for today's date.
      *
      * @param string $column
-     * @return self
+     * @return static
      */
     public function whereToday(string $column): self
     {
@@ -250,7 +249,7 @@ trait InteractsWithTimeframe
      * Filter records for yesterday's date.
      *
      * @param string $column
-     * @return self
+     * @return static
      */
     public function whereYesterday(string $column): self
     {
@@ -261,7 +260,7 @@ trait InteractsWithTimeframe
      * Filter records for yesterday's date with OR condition.
      *
      * @param string $column
-     * @return self
+     * @return static
      */
     public function orWhereYesterday(string $column): self
     {
@@ -272,7 +271,7 @@ trait InteractsWithTimeframe
      * Filter records for this month.
      *
      * @param string $column
-     * @return self
+     * @return static
      */
     public function whereThisMonth(string $column): self
     {
@@ -283,7 +282,7 @@ trait InteractsWithTimeframe
      * Filter records for last month.
      *
      * @param string $column
-     * @return self
+     * @return static
      */
     public function whereLastMonth(string $column): self
     {
@@ -294,7 +293,7 @@ trait InteractsWithTimeframe
      * Filter records for this year.
      *
      * @param string $column
-     * @return self
+     * @return static
      */
     public function whereThisYear(string $column): self
     {
@@ -305,7 +304,7 @@ trait InteractsWithTimeframe
      * Filter records for last year.
      *
      * @param string $column
-     * @return self
+     * @return static
      */
     public function whereLastYear(string $column): self
     {
@@ -318,7 +317,7 @@ trait InteractsWithTimeframe
      * @param string $column
      * @param mixed $start
      * @param mixed $end
-     * @return self
+     * @return static
      */
     public function whereDateBetween(string $column, $start, $end): self
     {
@@ -345,7 +344,7 @@ trait InteractsWithTimeframe
      * @param string $column
      * @param mixed $start
      * @param mixed $end
-     * @return self
+     * @return static
      */
     public function whereDateTimeBetween(string $column, $start, $end): self
     {

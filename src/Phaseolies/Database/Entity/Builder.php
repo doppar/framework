@@ -6,98 +6,30 @@ use PDOStatement;
 use PDOException;
 use PDO;
 use Phaseolies\Database\Entity\Query\{
+    BaseBuilder,
     Debuggable,
-    Grammar,
-    InteractsWithTimeframe,
     QueryUtils,
     InteractsWithBigDataProcessing,
     InteractsWithModelQueryProcessing,
-    InteractsWithAggregateFucntion,
     CollectsRelations,
     InteractsWithNestedRelations,
-    InteractsWithConditionBinding,
-    InteractsWithCursorPagination,
-    InteractsWithRowLocks,
     InteractsWithSoftDeleteScope
 };
 use Phaseolies\Support\Contracts\Encryptable;
 use Phaseolies\Support\Collection;
 use Phaseolies\Database\Entity\Model;
 
-class Builder
+class Builder extends BaseBuilder
 {
     use InteractsWithModelQueryProcessing;
     use InteractsWithBigDataProcessing;
     use QueryUtils;
     use Debuggable;
-    use InteractsWithTimeframe;
-    use Grammar;
-    use InteractsWithAggregateFucntion;
     use CollectsRelations;
     use InteractsWithNestedRelations;
-    use InteractsWithConditionBinding, InteractsWithSoftDeleteScope {
-        InteractsWithSoftDeleteScope::buildWhereClause insteadof InteractsWithConditionBinding;
+    use InteractsWithSoftDeleteScope {
         InteractsWithSoftDeleteScope::buildWhereClause as protected buildSoftDeleteWhereClause;
-        InteractsWithConditionBinding::buildWhereClause as protected buildConditionWhereClause;
     }
-    use InteractsWithCursorPagination;
-    use InteractsWithRowLocks;
-
-    /**
-     * Holds the PDO instance for database connectivity.
-     *
-     * @var PDO
-     */
-    protected PDO $pdo;
-
-    /**
-     * The name of the database table to query.
-     *
-     * @var string
-     */
-    protected string $table;
-
-    /**
-     * The fields to select in the query. Defaults to ['*'] which selects all columns.
-     *
-     * @var array
-     */
-    protected array $fields = ['*'];
-
-    /**
-     * The conditions (WHERE clauses) to apply to the query.
-     *
-     * @var array
-     */
-    protected array $conditions = [];
-
-    /**
-     * The ORDER BY clauses to sort the query results.
-     *
-     * @var array
-     */
-    protected array $orderBy = [];
-
-    /**
-     * The GROUP BY clauses to group the query results.
-     *
-     * @var array
-     */
-    protected array $groupBy = [];
-
-    /**
-     * The maximum number of records to return. Null means no limit.
-     *
-     * @var int|null
-     */
-    protected ?int $limit = null;
-
-    /**
-     * The number of records to skip before starting to return records. Null means no offset.
-     *
-     * @var int|null
-     */
-    protected ?int $offset = null;
 
     /**
      * The class name of the model associated with this query.
@@ -119,13 +51,6 @@ class Builder
      * @var array
      */
     protected array $eagerLoad = [];
-
-    /**
-     * The join clauses for the query.
-     *
-     * @var array
-     */
-    protected array $joins = [];
 
     /**
      * @var array
@@ -406,183 +331,6 @@ class Builder
     }
 
     /**
-     * Set the fields to select.
-     *
-     * @param array|string ...$fields
-     * @return self
-     */
-    public function select(array|string ...$fields): self
-    {
-        $fields = count($fields) === 1 && is_array($fields[0])
-            ? $fields[0]
-            : $fields;
-
-        $this->fields = array_map(function ($field) {
-            if (is_string($field) && strpos($field, '(') !== false) {
-                return $field;
-            }
-            return $field;
-        }, $fields);
-
-        return $this;
-    }
-
-    /**
-     * Add a WHERE condition.
-     *
-     * @param string|callable $field
-     * @param mixed $operator
-     * @param mixed $value
-     * @return self
-     */
-    public function where($field, $operator = null, $value = null): self
-    {
-        if ($this->isCallback($field)) {
-            return $this->whereNested($field, 'AND');
-        }
-
-        $this->assertValidIdentifier($field);
-
-        if (func_num_args() === 2) {
-            $value = $operator;
-            $operator = '=';
-        }
-
-        if ($value === null) {
-            if ($operator === '=') {
-                return $this->whereNull($field);
-            } elseif ($operator === '!=') {
-                return $this->whereNotNull($field);
-            }
-        }
-
-        $this->conditions[] = ['AND', $field, $operator, $value];
-
-        return $this;
-    }
-
-    /**
-     * Add an OR WHERE condition.
-     *
-     * @param string|callable $field
-     * @param mixed $operator
-     * @param mixed $value
-     * @return self
-     */
-    public function orWhere($field, $operator = null, $value = null): self
-    {
-        if ($this->isCallback($field)) {
-            return $this->whereNested($field, 'OR');
-        }
-
-        $this->assertValidIdentifier($field);
-
-        if (func_num_args() === 2) {
-            $value = $operator;
-            $operator = '=';
-        }
-
-        if ($value === null) {
-            if ($operator === '=') {
-                return $this->whereNull($field, 'OR');
-            } elseif ($operator === '!=') {
-                return $this->whereNull($field, 'OR', true);
-            }
-        }
-
-        $this->conditions[] = ['OR', $field, $operator, $value];
-
-        return $this;
-    }
-
-    /**
-     * Add a nested WHERE condition.
-     *
-     * @param callable $callback
-     * @param string $boolean
-     * @return self
-     */
-    public function whereNested(callable $callback, string $boolean = 'AND'): self
-    {
-        $nestedQuery = new static($this->pdo, $this->table, $this->modelClass, $this->rowPerPage, $this->connectionName);
-
-        // The outer query applies the soft delete constraint once
-        $nestedQuery->withoutSoftDeleteScope();
-
-        $callback($nestedQuery);
-
-        if (!empty($nestedQuery->conditions)) {
-            $this->conditions[] = [
-                'type' => 'NESTED',
-                'query' => $nestedQuery,
-                'boolean' => $boolean
-            ];
-        }
-
-        return $this;
-    }
-
-    /**
-     * Add an ORDER BY clause.
-     *
-     * @param string $field
-     * @param string $direction
-     * @return self
-     */
-    public function orderBy(string $field, string $direction = 'ASC'): self
-    {
-        $this->assertValidIdentifier($field);
-
-        $direction = strtoupper($direction);
-        if (!in_array($direction, ['ASC', 'DESC'], true)) {
-            throw new \InvalidArgumentException(
-                "Invalid sort direction \"{$direction}\". Use \"ASC\" or \"DESC\"."
-            );
-        }
-
-        $this->orderBy[] = [$field, $direction];
-        return $this;
-    }
-
-    /**
-     * Add a GROUP BY clause.
-     *
-     * @param string $field
-     * @return self
-     */
-    public function groupBy(string $field): self
-    {
-        $this->assertValidIdentifier($field);
-
-        $this->groupBy[] = $field;
-        return $this;
-    }
-
-    /**
-     * Set the LIMIT clause.
-     *
-     * @param int $limit
-     * @return self
-     */
-    public function limit(int $limit): self
-    {
-        $this->limit = $limit;
-        return $this;
-    }
-
-    /**
-     * Set the OFFSET clause.
-     *
-     * @param int $offset
-     * @return self
-     */
-    public function offset(int $offset): self
-    {
-        $this->offset = $offset;
-        return $this;
-    }
-
-    /**
      * Indicates that data should be fetched without encryption.
      *
      * @return self
@@ -592,99 +340,6 @@ class Builder
         $this->takeWithoutEncryption = false;
 
         return $this;
-    }
-
-    /**
-     * Generate the SQL query string.
-     *
-     * @return string
-     */
-    public function toSql(): string
-    {
-        $sql = 'SELECT ';
-
-        if (!empty($this->groupBy)) {
-            $groupedFields = $this->groupBy;
-            $nonGroupedFields = array_diff($this->fields, $groupedFields);
-
-            if (in_array('*', $this->fields)) {
-                $this->fields = $this->getTableColumns();
-                $nonGroupedFields = array_diff($this->fields, $groupedFields);
-            }
-
-            if (!empty($nonGroupedFields)) {
-                $processedFields = [];
-                foreach ($this->fields as $field) {
-                    if (in_array($field, $groupedFields)) {
-                        $processedFields[] = $this->wrapColumn($field);
-                    } elseif (strpos($field, '(') !== false) {
-                        $processedFields[] = $this->wrapColumn($field);
-                    } else {
-                        $wrapped = $this->wrapColumn($field);
-                        $processedFields[] = "MAX($wrapped) AS $wrapped";
-                    }
-                }
-                $sql .= implode(', ', $processedFields);
-            } else {
-                $sql .= implode(', ', $this->wrapColumns($this->fields));
-            }
-        } else {
-            $sql .= implode(', ', $this->wrapColumns($this->fields));
-        }
-
-        $sql .= ' FROM ' . $this->wrapTable($this->table);
-
-        foreach ($this->joins as $join) {
-            $sql .= ' ' . strtoupper($join['type']) . ' JOIN ' . $this->wrapTable($join['table']) .
-                ' ON ' . $this->wrapColumn($join['first']) . ' ' . $join['operator'] . ' ' . $this->wrapColumn($join['second']);
-        }
-
-        [$whereSql, $bindings] = $this->buildWhereClause();
-        if ($whereSql) {
-            $sql .= ' WHERE ' . $whereSql;
-        }
-
-        if (!empty($this->groupBy)) {
-            $sql .= ' GROUP BY ' . implode(', ', $this->wrapColumns($this->groupBy));
-        }
-
-        if (!empty($this->orderBy)) {
-            $orderByStrings = array_map(function ($o) {
-                if (isset($o['type']) && $o['type'] === 'RAW_ORDER_BY') {
-                    return $o['expression'];
-                }
-                // Regular order by clause (array with field and direction)
-                return $this->wrapColumn($o[0]) . ' ' . $o[1];
-            }, $this->orderBy);
-
-            $sql .= ' ORDER BY ' . implode(', ', $orderByStrings);
-        }
-
-        if ($this->limit !== null) {
-            $sql .= ' LIMIT ' . $this->limit;
-        }
-
-        if ($this->offset !== null) {
-            $sql .= ' OFFSET ' . $this->offset;
-        }
-
-        return $sql . $this->compileLock();
-    }
-
-    /**
-     * Get the list of columns for the table.
-     *
-     * @return array
-     */
-    protected function getTableColumns(?string $table = null): array
-    {
-        $tableName = $table ?? $this->table;
-        $sql = $this->getTableColumnsSql($tableName);
-
-        $stmt = $this->pdo->query($sql);
-        $result = $stmt->fetchAll(\PDO::FETCH_ASSOC);
-
-        return $this->processTableColumnsResult($result);
     }
 
     /**
@@ -964,56 +619,6 @@ class Builder
     }
 
     /**
-     * Conditionally add clauses to the query
-     * Only executes callback when condition is strictly true or has a non-empty value
-     * (0 and false will not trigger the callback)
-     *
-     * @param mixed $value
-     * @param callable $callback
-     * @param callable|null $default
-     * @return self
-     */
-    public function if($value, callable $callback, ?callable $default = null): self
-    {
-        $payload = $this->isCallback($value) ? $value() : $value;
-
-        if ($payload === true || $this->hasValue($payload)) {
-            $callback($this);
-        } elseif ($default !== null) {
-            $default($this);
-        }
-
-        return $this;
-    }
-
-    /**
-     * Check if a value should be considered as having a value
-     *
-     * @param mixed $value
-     * @return bool
-     */
-    protected function hasValue($value): bool
-    {
-        if (is_bool($value)) {
-            return $value === true;
-        }
-
-        if (is_numeric($value)) {
-            return $value != 0;
-        }
-
-        if (is_string($value)) {
-            return trim($value) !== '';
-        }
-
-        if (is_array($value)) {
-            return !empty($value);
-        }
-
-        return $value !== null;
-    }
-
-    /**
      * Format conditions with AND/OR.
      *
      * @param array $conditionStrings
@@ -1088,70 +693,6 @@ class Builder
     }
 
     /**
-     * Insert multiple records into the database in a single query
-     *
-     * @param array $rows
-     * @return int
-     * @throws PDOException
-     */
-    public function insertMany(array $rows, int $chunkSize = 100): int
-    {
-        if (empty($rows)) {
-            return 0;
-        }
-
-        $columns = $this->validateInsertManyRows($rows, $chunkSize);
-        $columnsStr = implode(', ', $this->wrapColumns($columns));
-        $rowPlaceholder = '(' . implode(', ', array_fill(0, count($columns), '?')) . ')';
-
-        $chunks = array_chunk($rows, $chunkSize);
-
-        $ownsTransaction = false;
-        if (count($chunks) > 1 && !$this->pdo->inTransaction()) {
-            $ownsTransaction = $this->pdo->beginTransaction();
-        }
-
-        $totalAffected = 0;
-
-        try {
-            foreach ($chunks as $chunk) {
-                $sql = "INSERT INTO {$this->wrapTable($this->table)} ({$columnsStr}) VALUES "
-                    . implode(', ', array_fill(0, count($chunk), $rowPlaceholder));
-
-                $stmt = $this->pdo->prepare($sql);
-                $index = 1;
-                foreach ($chunk as $row) {
-                    foreach ($columns as $column) {
-                        $stmt->bindValue($index++, $row[$column], $this->getPdoParamType($row[$column]));
-                    }
-                }
-                $stmt->execute();
-                $totalAffected += $stmt->rowCount();
-            }
-
-            if ($ownsTransaction) {
-                $this->pdo->commit();
-            }
-        } catch (\Throwable $e) {
-            if ($ownsTransaction) {
-                try {
-                    $this->pdo->rollBack();
-                } catch (PDOException) {
-                    // The transaction already ended
-                }
-            }
-
-            if ($e instanceof PDOException) {
-                throw new PDOException("Database error: " . $e->getMessage());
-            }
-
-            throw $e;
-        }
-
-        return $totalAffected;
-    }
-
-    /**
      * Lazily executes the query and yields one model instance at a time.
      *
      * @return \Generator
@@ -1159,43 +700,52 @@ class Builder
      */
     private function fetchLazy(): \Generator
     {
-        $stmt = null;
+        $encrypted = $this->attributesToEncrypt();
 
-        try {
-            $stmt = $this->pdo->prepare($this->toSql());
-            $this->bindValues($stmt);
-            $stmt->execute();
-
-            $needsEncryption = $this->needsEncryption();
-            $encryptedAttributes = $this->getEncryptedAttributes();
-
-            while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
-                $model = new $this->modelClass($row);
-                $model->setOriginalAttributes($model->getAttributes());
-
-                if ($this->withoutHooks) {
-                    $model->withoutHook();
-                }
-
-                if ($this->connectionName !== null) {
-                    $model->setConnectionName($this->connectionName);
-                }
-
-                if ($needsEncryption && $this->takeWithoutEncryption) {
-                    foreach ($encryptedAttributes as $attribute) {
-                        $model->$attribute = $model->$attribute
-                            ? encrypt($model->$attribute)
-                            : $model->$attribute;
-                    }
-                }
-
-                yield $model;
-            }
-        } finally {
-            if ($stmt instanceof PDOStatement) {
-                $stmt->closeCursor();
-            }
+        foreach ($this->fetchRows() as $row) {
+            yield $this->hydrate($row, $encrypted);
         }
+    }
+
+    /**
+     * Turn a row into a model that carries this query's settings
+     *
+     * @param array $row
+     * @param array $encrypted
+     * @return Model
+     */
+    private function hydrate(array $row, array $encrypted = []): object
+    {
+        $model = new $this->modelClass($row);
+        $model->setOriginalAttributes($model->getAttributes());
+
+        if ($this->withoutHooks) {
+            $model->withoutHook();
+        }
+
+        if ($this->connectionName !== null) {
+            $model->setConnectionName($this->connectionName);
+        }
+
+        foreach ($encrypted as $attribute) {
+            $model->$attribute = $model->$attribute
+                ? encrypt($model->$attribute)
+                : $model->$attribute;
+        }
+
+        return $model;
+    }
+
+    /**
+     * Get the attributes this query returns encrypted
+     *
+     * @return array
+     */
+    private function attributesToEncrypt(): array
+    {
+        return $this->needsEncryption() && $this->takeWithoutEncryption
+            ? $this->getEncryptedAttributes()
+            : [];
     }
 
     /**
@@ -1563,7 +1113,7 @@ class Builder
     /**
      * Get the data without calling the eager loading
      *
-     * @return self
+     * @return static
      */
     public function withoutEagerLoad(): self
     {
@@ -1759,34 +1309,6 @@ class Builder
         } catch (PDOException $e) {
             throw new PDOException("Database error: " . $e->getMessage());
         }
-    }
-
-    /**
-     * Add a join clause to the query.
-     *
-     * @param string $table
-     * @param string $first
-     * @param string $operator
-     * @param string $second
-     * @param string $type
-     * @return self
-     */
-    public function join(string $table, string $first, string $operator, string $second, string $type = 'inner'): self
-    {
-        $this->assertValidTable($table);
-        $this->assertValidIdentifier($first);
-        $this->assertValidIdentifier($second);
-        $operator = $this->normalizeOperator($operator, self::JOIN_OPERATORS, 'join');
-        $type = $this->normalizeOperator($type, self::JOIN_TYPES, 'join type');
-
-        $this->joins[] = [
-            'table' => $table,
-            'first' => $first,
-            'operator' => $operator,
-            'second' => $second,
-            'type' => $type
-        ];
-        return $this;
     }
 
     /**
@@ -2142,56 +1664,6 @@ class Builder
     }
 
     /**
-     * Add a WHERE IN condition
-     *
-     * @param string $field
-     * @param array $values
-     * @return self
-     */
-    public function whereIn(string $field, array $values): self
-    {
-        return $this->addInCondition('AND', $field, $values, 'IN');
-    }
-
-    /**
-     * Add a OR WHERE IN condition
-     *
-     * @param string $field
-     * @param array $values
-     * @return self
-     */
-    public function orWhereIn(string $field, array $values): self
-    {
-        return $this->addInCondition('OR', $field, $values, 'IN');
-    }
-
-    /**
-     * Add a WHERE NOT IN condition
-     *
-     * An empty list excludes nothing.
-     *
-     * @param string $field
-     * @param array $values
-     * @return self
-     */
-    public function whereNotIn(string $field, array $values): self
-    {
-        return $this->addInCondition('AND', $field, $values, 'NOT IN');
-    }
-
-    /**
-     * Add a OR WHERE NOT IN condition
-     *
-     * @param string $field
-     * @param array $values
-     * @return self
-     */
-    public function orWhereNotIn(string $field, array $values): self
-    {
-        return $this->addInCondition('OR', $field, $values, 'NOT IN');
-    }
-
-    /**
      * Load one-to-one relationships
      *
      * @param array $models
@@ -2302,46 +1774,19 @@ class Builder
      */
     public function first()
     {
-        $this->limit(1);
-        try {
-            $stmt = $this->pdo->prepare($this->toSql());
-            $this->bindAllValues($stmt);
-            $stmt->execute();
-            $result = $stmt->fetch(PDO::FETCH_ASSOC);
+        $row = $this->fetchFirstRow();
 
-            if (!$result) {
-                return null;
-            }
-
-            $model = new $this->modelClass($result);
-            $model->setOriginalAttributes($model->getAttributes());
-
-            if ($this->withoutHooks) {
-                $model->withoutHook();
-            }
-
-            if ($this->connectionName !== null) {
-                $model->setConnectionName($this->connectionName);
-            }
-
-            if ($this->needsEncryption() && $this->takeWithoutEncryption) {
-                $encryptedAttributes = $this->getEncryptedAttributes();
-                foreach ($encryptedAttributes as $attribute) {
-                    $model->$attribute = $model->$attribute
-                        ? encrypt($model->$attribute)
-                        : $model->$attribute;
-                }
-            }
-
-            if (!empty($this->eagerLoad) && !$this->suppressEagerLoad) {
-                $collection = new Collection($this->modelClass, [$model]);
-                $this->eagerLoadRelations($collection);
-            }
-
-            return $model;
-        } catch (PDOException $e) {
-            throw new PDOException("Database error: " . $e->getMessage());
+        if ($row === null) {
+            return null;
         }
+
+        $model = $this->hydrate($row, $this->attributesToEncrypt());
+
+        if (!empty($this->eagerLoad) && !$this->suppressEagerLoad) {
+            $this->eagerLoadRelations(new Collection($this->modelClass, [$model]));
+        }
+
+        return $model;
     }
 
     /**
@@ -2353,157 +1798,31 @@ class Builder
      */
     public function count(string $column = '*'): int
     {
-        $query = $this->withoutEagerLoad();
-
-        $query->orderBy = [];
-        $query->limit = null;
-        $query->offset = null;
-
-        if (!empty($query->groupBy)) {
-            $subQuery = clone $query;
-            $subQuery->fields = ['COUNT(*)'];
-
-            $subSql = $subQuery->toSql();
-
-            $countSql = "SELECT COUNT(*) as aggregate FROM ($subSql) as count_subquery";
-
-            try {
-                $stmt = $this->pdo->prepare($countSql);
-                $subQuery->bindAllValues($stmt);
-                $stmt->execute();
-                $result = $stmt->fetch(PDO::FETCH_ASSOC);
-                return (int) ($result['aggregate'] ?? 0);
-            } catch (PDOException $e) {
-                throw new PDOException("Database error: " . $e->getMessage());
-            }
-        } else {
-            $column = $column === '*' ? '*' : $this->quoteIdentifier($column);
-            $query->select(["COUNT($column) as aggregate"]);
-
-            $result = $query->first();
-            return (int) ($result->aggregate ?? 0);
-        }
+        return parent::count($column);
     }
 
     /**
-     * Add a raw select expression to the query.
+     * Get the copy of the query that an aggregate runs on
      *
-     * @param string $expression
-     * @param array $bindings
-     * @return self
+     * @return static
      */
-    public function selectRaw(string $expression, array $bindings = []): self
+    protected function newAggregateQuery(): static
     {
-        if ($this->fields === ['*']) {
-            $this->fields = [];
-        }
-
-        $this->fields[] = $this->interpolateRawBindings($expression, $bindings);
-
-        return $this;
+        return $this->withoutEagerLoad();
     }
 
     /**
-     * Add a raw GROUP BY clause to the query.
+     * Create the builder that collects the conditions of a nested group.
      *
-     * @param string $sql
-     * @param array $bindings
-     * @return self
+     * @return static
      */
-    public function groupByRaw(string $sql, array $bindings = []): self
+    protected function newNestedQuery(): static
     {
-        $this->groupBy[] = $sql;
+        $query = parent::newNestedQuery()->withoutSoftDeleteScope();
+        $query->relationScope = null;
+        $query->relationInfo = [];
 
-        if (!empty($bindings)) {
-            $this->conditions[] = [
-                'type' => 'RAW_GROUP_BY',
-                'expression' => $sql,
-                'bindings' => $bindings
-            ];
-        }
-
-        return $this;
-    }
-
-    /**
-     * Add a raw ORDER BY clause to the query.
-     *
-     * @param string $sql
-     * @param array $bindings
-     * @return self
-     */
-    public function orderByRaw(string $sql, array $bindings = []): self
-    {
-        $this->orderBy[] = [
-            'type' => 'RAW_ORDER_BY',
-            'expression' => $sql,
-            'bindings' => $bindings
-        ];
-
-        return $this;
-    }
-
-    /**
-     * Add a raw WHERE clause to the query with optional bindings.
-     *
-     * @param string $sql
-     * @param array $bindings
-     * @param string $boolean
-     * @return self
-     */
-    public function whereRaw(string $sql, array $bindings = [], string $boolean = 'AND'): self
-    {
-        $this->conditions[] = [
-            'type' => 'RAW_WHERE',
-            'sql' => $sql,
-            'bindings' => $bindings,
-            'boolean' => $boolean
-        ];
-
-        return $this;
-    }
-
-    /**
-     * Get the records as per desc order
-     *
-     * @param string $column
-     * @return self
-     */
-    public function newest(string $column = 'id'): self
-    {
-        return $this->orderBy($column, 'DESC');
-    }
-
-    /**
-     * Get the records as per asc order
-     *
-     * @param string $column
-     * @return self
-     */
-    public function oldest(string $column = 'id'): self
-    {
-        return $this->orderBy($column, 'ASC');
-    }
-
-    /**
-     * Check if any records exist for the current query.
-     *
-     * @return bool
-     * @throws PDOException
-     */
-    public function exists(): bool
-    {
-        $query = (clone $this)->limit(1);
-        $sql = $query->toSql();
-
-        try {
-            $stmt = $query->pdo->prepare($sql);
-            $query->bindAllValues($stmt);
-            $stmt->execute();
-            return $stmt->fetch(PDO::FETCH_ASSOC) !== false;
-        } catch (PDOException $e) {
-            throw new PDOException("Database error: " . $e->getMessage());
-        }
+        return $query;
     }
 
     /**
@@ -2514,32 +1833,7 @@ class Builder
      */
     public function paginate(?int $perPage = null): array
     {
-        $query = clone $this;
-        $perPage = $perPage ?? $query->rowPerPage;
-
-        if ($perPage <= 0) {
-            $perPage = 15;
-        }
-
-        $countQuery = clone $query;
-        $countQuery->lock = null;
-
-        return $this->buildPagination(
-            $perPage,
-            $countQuery->count(),
-            fn(int $offset) => $query->limit($perPage)->offset($offset)->get()->all()
-        );
-    }
-
-    /**
-     * Bind values to the prepared statement.
-     *
-     * @param PDOStatement $stmt
-     * @return void
-     */
-    protected function bindValues(PDOStatement $stmt): void
-    {
-        $this->bindAllValues($stmt);
+        return $this->paginateQuery($perPage ?? $this->rowPerPage);
     }
 
     /**
@@ -2575,47 +1869,14 @@ class Builder
     }
 
     /**
-     * Insert a new record into the database.
+     * Get the key of the row that was just inserted
      *
      * @param array $attributes
-     * @return int|false
+     * @return mixed
      */
-    public function insert(array $attributes)
+    protected function insertedId(array $attributes): mixed
     {
-        if (empty($attributes)) {
-            throw new \InvalidArgumentException('Insert attributes must not be empty.');
-        }
-
-        foreach (array_keys($attributes) as $column) {
-            $this->assertValidWriteIdentifier($column);
-        }
-
-        $columns = implode(', ', $this->wrapColumns(array_keys($attributes)));
-        $values = implode(', ', array_fill(0, count($attributes), '?'));
-
-        $sql = "INSERT INTO {$this->wrapTable($this->table)} ($columns) VALUES ($values)";
-
-        try {
-            $stmt = $this->pdo->prepare($sql);
-            $this->bindValuesForInsertOrUpdate($stmt, $attributes);
-            $stmt->execute();
-
-            $model = $this->getModel();
-            $primaryKey = $model->getKeyName();
-
-            if (isset($attributes[$primaryKey])) {
-                return $attributes[$primaryKey];
-            }
-
-            try {
-                $lastInsertId = $this->pdo->lastInsertId();
-                return $lastInsertId ? (int) $lastInsertId : false;
-            } catch (\PDOException $e) {
-                return false;
-            }
-        } catch (PDOException $e) {
-            throw new PDOException("Database error: " . $e->getMessage());
-        }
+        return $attributes[$this->getModel()->getKeyName()] ?? parent::insertedId($attributes);
     }
 
     /**
@@ -2630,146 +1891,41 @@ class Builder
      */
     public function upsert(array $values, array|string $uniqueBy, ?array $updateColumns = null, bool $ignoreErrors = false): int
     {
-        if (empty($values)) {
-            return 0;
+        if (empty($values) || !$this->stampsUpserts()) {
+            return parent::upsert($values, $uniqueBy, $updateColumns, $ignoreErrors);
         }
 
-        // Normalize the uniqueBy parameter
-        $uniqueBy = (array) $uniqueBy;
-        if (empty($uniqueBy)) {
-            throw new \InvalidArgumentException('Unique key columns must be specified');
-        }
+        $columns = $this->validateUpsertRecords($values);
+        $updateColumns ??= array_diff($columns, (array) $uniqueBy);
 
-        // Handle timestamp configuration
-        static $timestamps = [];
-        $class = $this->modelClass;
-        $model = $this->getModel();
-
-        if (!array_key_exists($class, $timestamps)) {
-            $timestamps[$class] = $this->getClassProperty($class, 'timeStamps');
-        }
-
-        $usesTimestamps = $timestamps[$class] && $model->usesTimestamps();
-        $currentTime = now();
-
-        // Get column names from first record and add timestamp columns if needed
-        $inputColumns = array_keys(reset($values));
-        $columns = $inputColumns;
-
-        if (empty($columns)) {
-            throw new \InvalidArgumentException('Upsert records must contain at least one column.');
-        }
-
-        foreach ($columns as $column) {
-            $this->assertValidWriteIdentifier($column);
-        }
-
-        foreach ($uniqueBy as $column) {
-            $this->assertValidWriteIdentifier($column);
-        }
-
-        foreach ($updateColumns ?? [] as $column) {
-            $this->assertValidWriteIdentifier($column);
-        }
-        if ($usesTimestamps) {
-            if (!in_array('created_at', $columns)) {
-                $columns[] = 'created_at';
-            }
-            if (!in_array('updated_at', $columns)) {
-                $columns[] = 'updated_at';
-            }
-        }
-
-        foreach ($updateColumns ?? [] as $column) {
-            if (!in_array($column, $columns, true)) {
-                throw new \InvalidArgumentException(
-                    "Update column '{$column}' is not present in the upsert payload."
-                );
-            }
-        }
-
-        // Use proper column quoting based on driver
-        $quoteChar = $this->getDriver() === 'mysql' ? '`' : '"';
-        $columnsStr = implode(', ', array_map(fn($col) => "{$quoteChar}{$col}{$quoteChar}", $columns));
-
-        // Prepare placeholders and bindings
-        $placeholders = [];
-        $bindings = [];
-
-        foreach ($values as $record) {
-            // Validate record structure
-            if (array_diff($inputColumns, array_keys($record)) || array_diff(array_keys($record), $inputColumns)) {
-                throw new \InvalidArgumentException('All records must have the same columns');
-            }
-
-            // Add timestamps if needed
-            if ($usesTimestamps) {
-                if (!isset($record['created_at'])) {
-                    $record['created_at'] = $currentTime;
-                }
-                $record['updated_at'] = $currentTime;
-            }
-
-            $rowPlaceholders = [];
-            foreach ($columns as $column) {
-                $rowPlaceholders[] = '?';
-                $bindings[] = $record[$column] ?? null;
-            }
-            $placeholders[] = '(' . implode(', ', $rowPlaceholders) . ')';
-        }
-
-        // Determine columns to update
-        $updateColumns = $updateColumns ?? array_diff($columns, $uniqueBy);
-
-        // Always include updated_at in updates if using timestamps
-        if ($usesTimestamps && !in_array('updated_at', $updateColumns)) {
+        if (!in_array('updated_at', $updateColumns, true)) {
             $updateColumns[] = 'updated_at';
         }
 
-        // Build update statements with proper quoting
-        $updateStatements = array_map(
-            fn($col) => "{$quoteChar}{$col}{$quoteChar} = " . ($this->getDriver() === 'mysql'
-                ? "VALUES({$quoteChar}{$col}{$quoteChar})"
-                : "EXCLUDED.{$quoteChar}{$col}{$quoteChar}"),
-            $updateColumns
-        );
+        $now = now();
 
-        // Build the SQL query
-        $sql = $this->getUpsertSql(
-            columnsStr: $columnsStr,
-            placeholders: $placeholders,
-            updateStatements: $updateStatements,
-            uniqueBy: $uniqueBy,
-            updateColumns: $updateColumns,
-            ignoreErrors: $ignoreErrors
-        );
+        $values = array_map(function (array $record) use ($now) {
+            $record['created_at'] ??= $now;
+            $record['updated_at'] = $now;
 
-        try {
-            $stmt = $this->pdo->prepare($sql);
+            return $record;
+        }, $values);
 
-            // Bind all values
-            foreach ($bindings as $index => $value) {
-                $stmt->bindValue($index + 1, $value, $this->getPdoParamType($value));
-            }
+        return parent::upsert($values, $uniqueBy, $updateColumns, $ignoreErrors);
+    }
 
-            $stmt->execute();
+    /**
+     * Determine whether upsert() maintains the model's timestamps
+     *
+     * @return bool
+     */
+    private function stampsUpserts(): bool
+    {
+        static $timestamps = [];
 
-            $rowCount = $stmt->rowCount();
+        $timestamps[$this->modelClass] ??= (bool) $this->getClassProperty($this->modelClass, 'timeStamps');
 
-            // Normalize return value: always return the number of unique rows processed
-            if ($this->getDriver() === 'mysql' && $rowCount > count($values)) {
-                // MySQL returns 2 for each updated row,
-                // But intentionally we are returning 1
-                return count($values);
-            }
-
-            return $rowCount;
-        } catch (PDOException $e) {
-            if ($ignoreErrors) {
-                return 0;
-            }
-            throw new PDOException("Database error during upsert: " . $e->getMessage());
-        }
+        return $timestamps[$this->modelClass] && $this->getModel()->usesTimestamps();
     }
 
     /**
@@ -2780,13 +1936,7 @@ class Builder
      */
     public function update(array $attributes): bool
     {
-        if (empty($attributes)) {
-            throw new \InvalidArgumentException('Update attributes must not be empty.');
-        }
-
-        foreach (array_keys($attributes) as $column) {
-            $this->assertValidWriteIdentifier($column);
-        }
+        $this->validateUpdateAttributes($attributes);
 
         if ($this->withHooks) {
             return $this->eachModelWithHooks(
@@ -2794,43 +1944,11 @@ class Builder
             );
         }
 
-        $class = $this->modelClass;
-
-        if (app($class)->usesTimestamps()) {
+        if (app($this->modelClass)->usesTimestamps()) {
             $attributes['updated_at'] = now();
         }
 
         return $this->performUpdate($attributes);
-    }
-
-    /**
-     * Run an UPDATE for the given attributes against the matched rows,
-     * without touching updated_at.
-     *
-     * @param array $attributes
-     * @return bool
-     */
-    protected function performUpdate(array $attributes): bool
-    {
-        $setClause = implode(', ', array_map(fn($key) => "$key = ?", $this->wrapColumns(array_keys($attributes))));
-        $setBindings = array_values($attributes);
-
-        $sql = "UPDATE {$this->wrapTable($this->table)} SET $setClause";
-
-        [$whereSql, $whereBindings] = $this->buildWhereClause();
-        if ($whereSql) {
-            $sql .= ' WHERE ' . $whereSql;
-        }
-
-        try {
-            $stmt = $this->pdo->prepare($sql);
-
-            $this->bindWriteValues($stmt, $setBindings);
-
-            return $stmt->execute();
-        } catch (PDOException $e) {
-            throw new PDOException("Database error: " . $e->getMessage());
-        }
     }
 
     /**
@@ -2865,21 +1983,7 @@ class Builder
             return $this->writeSoftDeleteState($now, $now);
         }
 
-        $sql = "DELETE FROM {$this->wrapTable($this->table)}";
-
-        [$whereSql, $whereBindings] = $this->buildWhereClause();
-        if ($whereSql) {
-            $sql .= ' WHERE ' . $whereSql;
-        }
-
-        try {
-            $stmt = $this->pdo->prepare($sql);
-            $this->bindWriteValues($stmt);
-
-            return $stmt->execute();
-        } catch (PDOException $e) {
-            throw new PDOException("Database error: " . $e->getMessage());
-        }
+        return parent::delete();
     }
 
     /**
@@ -2907,20 +2011,7 @@ class Builder
             $results = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
             // Convert results to model instances
-            $models = array_map(function ($item) {
-                $model = new $this->modelClass($item);
-                $model->setOriginalAttributes($model->getAttributes());
-
-                if ($this->withoutHooks) {
-                    $model->withoutHook();
-                }
-
-                if ($this->connectionName !== null) {
-                    $model->setConnectionName($this->connectionName);
-                }
-
-                return $model;
-            }, $results);
+            $models = array_map(fn(array $row) => $this->hydrate($row), $results);
 
             $collection = new Collection($this->modelClass, $models);
 
@@ -2933,314 +2024,6 @@ class Builder
         } catch (PDOException $e) {
             throw new PDOException("Database error: " . $e->getMessage());
         }
-    }
-
-    /**
-     * Bind values for INSERT or UPDATE operations.
-     *
-     * @param PDOStatement $stmt
-     * @param array $attributes
-     * @return void
-     */
-    protected function bindValuesForInsertOrUpdate(PDOStatement $stmt, array $attributes): void
-    {
-        $index = 1;
-        foreach ($attributes as $value) {
-            $stmt->bindValue($index++, $value, $this->getPdoParamType($value));
-        }
-    }
-
-    /**
-     * Retrieve distinct values for a column
-     *
-     * @param string $column
-     * @return Collection
-     */
-    public function distinct(string $column): Collection
-    {
-        if (!in_array($column, $this->getTableColumns())) {
-            throw new \InvalidArgumentException("Column {$column} does not exist in table {$this->table}");
-        }
-
-        $query = clone $this;
-        $query->fields = ["DISTINCT {$this->wrapColumn("{$this->tableReference()}.{$column}")}"];
-        $query->groupBy = [];
-        $query->conditions = array_values(array_filter(
-            $query->conditions,
-            fn($condition) => ($condition['type'] ?? null) !== 'RAW_GROUP_BY'
-        ));
-
-        try {
-            $stmt = $this->pdo->prepare($query->toSql());
-            $query->bindAllValues($stmt);
-            $stmt->execute();
-
-            return new Collection('array', $stmt->fetchAll(PDO::FETCH_COLUMN, 0));
-        } catch (PDOException $e) {
-            throw new PDOException("Database error: " . $e->getMessage());
-        }
-    }
-
-    /**
-     * Retrieve the grouped concatenation of values
-     *
-     * @param string $column
-     * @param string $separator
-     * @return string
-     */
-    public function groupConcat(string $column, string $separator = ','): string
-    {
-        $groupConcatExpression = $this->getGroupConcatExpression($column, $separator);
-        $this->select(["{$groupConcatExpression} as aggregate"]);
-
-        $result = $this->first();
-
-        return (string) ($result->aggregate ?? '');
-    }
-
-    /**
-     * Increment a column's value by a given amount
-     *
-     * @param string $column
-     * @param int $amount
-     * @param array $extra
-     * @return int
-     */
-    public function increment(string $column, int $amount = 1, array $extra = []): int
-    {
-        return $this->updateColumn($column, $amount, '+', $extra);
-    }
-
-    /**
-     * Decrement a column's value by a given amount
-     *
-     * @param string $column
-     * @param int $amount
-     * @param array $extra
-     * @return int
-     */
-    public function decrement(string $column, int $amount = 1, array $extra = []): int
-    {
-        return $this->updateColumn($column, $amount, '-', $extra);
-    }
-
-    /**
-     * Add a where between clause to the query
-     *
-     * @param string $column
-     * @param array $values [min, max]
-     * @param string $boolean (AND/OR)
-     * @param bool $not Whether to use NOT BETWEEN
-     * @return self
-     */
-    public function whereBetween(string $column, array $values, string $boolean = 'AND', bool $not = false): self
-    {
-        $this->assertValidIdentifier($column);
-
-        // Validate input
-        if (count($values) !== 2) {
-            throw new \InvalidArgumentException('whereBetween requires an array with exactly 2 values');
-        }
-
-        [$min, $max] = $values;
-
-        $this->conditions[] = [
-            $boolean,
-            $column,
-            $not ? 'NOT BETWEEN' : 'BETWEEN',
-            $min,
-            $max,
-            'AND' // Internal separator between min/max
-        ];
-
-        return $this;
-    }
-
-    /**
-     * Add a or where between clause to the query
-     *
-     * @param string $column
-     * @param array $values [min, max]
-     * @return self
-     */
-    public function orWhereBetween(string $column, array $values): self
-    {
-        return $this->whereBetween($column, $values, 'OR');
-    }
-
-    /**
-     * Add a where not between clause to the query
-     *
-     * @param string $column
-     * @param array $values [min, max]
-     * @return self
-     */
-    public function whereNotBetween(string $column, array $values): self
-    {
-        return $this->whereBetween($column, $values, 'AND', true);
-    }
-
-    /**
-     * Add a or where not between clause to the query
-     *
-     * @param string $column
-     * @param array $values [min, max]
-     * @return self
-     */
-    public function orWhereNotBetween(string $column, array $values): self
-    {
-        return $this->whereBetween($column, $values, 'OR', true);
-    }
-
-    /**
-     * Add a where null clause to the query
-     *
-     * @param string $column
-     * @param string $boolean (AND/OR)
-     * @param bool $not Whether to use IS NOT NULL
-     * @return self
-     */
-    public function whereNull(string $column, string $boolean = 'AND', bool $not = false): self
-    {
-        $this->assertValidIdentifier($column);
-
-        $this->conditions[] = [
-            $boolean,
-            $column,
-            $not ? 'IS NOT NULL' : 'IS NULL'
-        ];
-        return $this;
-    }
-
-    /**
-     * Add a where not null clause to the query
-     *
-     * @param string $column
-     * @return self
-     */
-    public function whereNotNull(string $column): self
-    {
-        return $this->whereNull($column, 'AND', true);
-    }
-
-    /**
-     * Add an or where null clause to the query
-     *
-     * @param string $column
-     * @return self
-     */
-    public function orWhereNull(string $column): self
-    {
-        return $this->whereNull($column, 'OR');
-    }
-
-    /**
-     * Add an or where not null clause to the query
-     *
-     * @param string $column
-     * @return self
-     */
-    public function orWhereNotNull(string $column): self
-    {
-        return $this->whereNull($column, 'OR', true);
-    }
-
-    /**
-     * Helper method to handle both increment and decrement operations
-     *
-     * @param string $column
-     * @param int $amount
-     * @param string $operator
-     * @param array $extra
-     * @return int
-     */
-    protected function updateColumn(string $column, int $amount, string $operator, array $extra = []): int
-    {
-        $this->assertValidWriteIdentifier($column);
-
-        if ($amount <= 0) {
-            throw new \InvalidArgumentException("Amount must be positive");
-        }
-
-        $column = $this->wrapColumn($column);
-        $sql = "UPDATE {$this->wrapTable($this->table)} SET {$column} = {$column} {$operator} ?";
-        $bindings = [$amount];
-
-        if (!empty($extra)) {
-            $extraUpdates = [];
-            foreach ($extra as $key => $value) {
-                $this->assertValidWriteIdentifier($key);
-                $extraUpdates[] = "{$this->wrapColumn($key)} = ?";
-                $bindings[] = $value;
-            }
-            $sql .= ', ' . implode(', ', $extraUpdates);
-        }
-
-        [$whereSql, $whereBindings] = $this->buildWhereClause();
-        if ($whereSql) {
-            $sql .= ' WHERE ' . $whereSql;
-        }
-
-        try {
-            $stmt = $this->pdo->prepare($sql);
-
-            $index = 1;
-            foreach ($bindings as $value) {
-                $stmt->bindValue($index++, $value, $this->getPdoParamType($value));
-            }
-            foreach ($whereBindings as $value) {
-                $stmt->bindValue($index++, $value, $this->getPdoParamType($value));
-            }
-
-            $stmt->execute();
-            return $stmt->rowCount();
-        } catch (PDOException $e) {
-            throw new PDOException("Database error: " . $e->getMessage());
-        }
-    }
-
-    /**
-     * Get the PDO param type for a value.
-     *
-     * @param mixed $value
-     * @return int
-     */
-    protected function getPdoParamType($value): int
-    {
-        if (is_int($value)) {
-            return PDO::PARAM_INT;
-        }
-
-        if (is_bool($value)) {
-            return PDO::PARAM_BOOL;
-        }
-
-        if (is_null($value)) {
-            return PDO::PARAM_NULL;
-        }
-
-        return PDO::PARAM_STR;
-    }
-
-    /**
-     * Exclude columns from the select query
-     *
-     * @param string|array ...$columns
-     * @return self
-     */
-    public function omit(string|array ...$columns): self
-    {
-        $columns = count($columns) === 1 && is_array($columns[0])
-            ? $columns[0]
-            : $columns;
-
-        if ($this->fields === ['*']) {
-            $this->fields = $this->getTableColumns();
-        }
-
-        $this->fields = array_diff($this->fields, $columns);
-
-        return $this;
     }
 
     /**
@@ -3277,15 +2060,7 @@ class Builder
             return $this->adjustBindQuery($bindMethod, $parameters);
         }
 
-        if (str_starts_with($method, 'where')) {
-            return $this->resolveDynamicKeyToCondition($method, $parameters);
-        }
-
-        throw new \BadMethodCallException(sprintf(
-            'Method %s::%s does not exist.',
-            static::class,
-            $method
-        ));
+        return parent::__call($method, $parameters);
     }
 
     /**
@@ -3298,62 +2073,6 @@ class Builder
     protected function adjustBindQuery($bind, $parameters)
     {
         return $this->getModel()->$bind($this, ...$parameters);
-    }
-
-    /**
-     * Handle dynamic "where" clause methods.
-     *
-     * @param string $method
-     * @param array $parameters
-     * @return self
-     */
-    protected function resolveDynamicKeyToCondition(string $method, array $parameters): self
-    {
-        $column = $this->camelToSnake(lcfirst(substr($method, 5)));
-
-        $operator = '=';
-        $value = $parameters[0] ?? null;
-
-        if (count($parameters) === 2) {
-            $operator = $parameters[0];
-            $value = $parameters[1];
-        }
-
-        if ($value === null) {
-            if ($operator === '=') {
-                return $this->whereNull($column);
-            } elseif ($operator === '!=') {
-                return $this->whereNotNull($column);
-            }
-        }
-
-        return $this->where($column, $operator, $value);
-    }
-
-    /**
-     * Add a WHERE LIKE condition with driver-agnostic case handling.
-     *
-     * @param string $field
-     * @param string $value
-     * @param bool $caseSensitive
-     * @return self
-     */
-    public function whereLike(string $field, string $value, bool $caseSensitive = false): self
-    {
-        return $this->addLikeCondition($field, $value, $caseSensitive, 'AND');
-    }
-
-    /**
-     * Add an OR WHERE LIKE condition with driver-agnostic case handling.
-     *
-     * @param string $field
-     * @param string $value
-     * @param bool $caseSensitive
-     * @return self
-     */
-    public function orWhereLike(string $field, string $value, bool $caseSensitive = false): self
-    {
-        return $this->addLikeCondition($field, $value, $caseSensitive, 'OR');
     }
 
     /**
@@ -3629,34 +2348,15 @@ class Builder
     }
 
     /**
-     * Convert camelCase to snake_case for column names
-     *
-     * @param string $input
-     * @return string
-     */
-    protected function camelToSnake(string $input): string
-    {
-        return strtolower(preg_replace('/(?<!^)[A-Z]/', '_$0', $input));
-    }
-
-    /**
      * Reset the builder state
      *
-     * @return self
+     * @return static
      */
     public function reset(): self
     {
-        $this->fields = ['*'];
-        $this->conditions = [];
-        $this->orderBy = [];
-        $this->groupBy = [];
-        $this->limit = null;
-        $this->offset = null;
-        $this->lock = null;
-        $this->joins = [];
         $this->eagerLoad = [];
         $this->trashed = 'exclude';
 
-        return $this;
+        return parent::reset();
     }
 }
