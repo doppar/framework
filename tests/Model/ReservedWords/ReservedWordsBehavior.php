@@ -170,6 +170,21 @@ abstract class ReservedWordsTest extends ModelQueryDriverTestCase
         $this->assertFalse($db->tableExists('join'));
     }
 
+    public function testLookingForAMissingTableKeepsTheTransaction(): void
+    {
+        $db = new Database('default');
+        $this->pdo->beginTransaction();
+
+        try {
+            $this->assertFalse($db->tableExists('missing'));
+            $this->assertFalse($this->schema->hasTable('nowhere.missing'));
+            $this->assertTrue($db->tableExists('order'));
+            $this->assertSame(1, (int) $this->pdo->query('SELECT 1')->fetchColumn());
+        } finally {
+            $this->pdo->rollBack();
+        }
+    }
+
     #[DataProvider('builders')]
     public function testConditions(callable $make): void
     {

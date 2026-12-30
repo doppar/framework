@@ -414,15 +414,24 @@ class Database
     }
 
     /**
-     * Check if a table exists in the database
+     * Check if a table exists, without a failed query that would abort a PostgreSQL transaction
      *
      * @param string $table
      * @return bool
      */
     public function tableExists(string $table): bool
     {
+        $pdo = $this->getPdo();
+
         try {
-            $result = $this->getPdo()->query("SELECT 1 FROM {$this->wrapTable($table)} LIMIT 1");
+            if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'pgsql') {
+                $stmt = $pdo->prepare("SELECT 1 FROM pg_class WHERE oid = to_regclass(?) AND relkind IN ('r', 'p', 'v', 'm', 'f')");
+                $stmt->execute([$this->wrapTable($table)]);
+
+                return $stmt->fetchColumn() !== false;
+            }
+
+            $result = $pdo->query("SELECT 1 FROM {$this->wrapTable($table)} LIMIT 1");
 
             return $result !== false;
         } catch (PDOException $e) {
