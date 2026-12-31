@@ -657,16 +657,12 @@ abstract class Command extends SymfonyCommand
     protected function multipleChoice(string $question, array $choices, $default = null): array
     {
         $helper = $this->getHelper('question');
-        $question = new ChoiceQuestion("<question>{$question}</question>", $choices);
+        $default = is_array($default) ? implode(',', $default) : $default;
+        $question = new ChoiceQuestion("<question>{$question}</question>", $choices, $default === '' ? null : $default);
         $question->setMultiselect(true);
         $question->setErrorMessage('Choice %s is invalid.');
 
-        // For multiselect, default as null
-        if ($default !== null) {
-            $question->setDefault($default);
-        }
-
-        return $helper->ask($this->input, $this->output, $question);
+        return $helper->ask($this->input, $this->output, $question) ?? [];
     }
 
     /**
