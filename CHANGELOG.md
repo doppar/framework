@@ -1,5 +1,10 @@
 # Release Notes
 
+## v4.13.1 - 2026-12-31
+
+* Fix hasTable() aborting PostgreSQL transactions when a table is missing by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/448
+* Fix multipleChoice() crashing with a default answer by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/449
+
 ## v4.13.0 - 2026-12-25
 
 * Share one base class between the query builder and the entity builder by [@techmahedy](https://github.com/techmahedy) in https://github.com/doppar/framework/pull/438
